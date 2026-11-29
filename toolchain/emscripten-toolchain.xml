@@ -114,6 +114,7 @@
   <flag value="-fpic" if="HXCPP_EMSCRIPTEN_FPIC" />
   <flag value="-fPIC" if="HXCPP_EMSCRIPTEN_FPIC" />
   <flag value="-DEMSCRIPTEN"/>
+  <flag value="-sWASM_WORKERS=1" if="HXCPP_WASM_WORKERS" />
   <flag value="-DHXCPP_JS_PRIME" if="HXCPP_JS_PRIME" />
   <flag value="-DHXCPP_BIG_ENDIAN" if="HXCPP_BIG_ENDIAN"/>
   <flag value="-Wno-overflow" />
@@ -188,6 +189,7 @@
   <exe name="${CXX}" if="CXX" />
   <fromfile value="" if="GCC_OLD" />
   <flag value="${HXCPP_LINK_OPTIM_LEVEL}" />
+  <flag value="-sWASM_WORKERS=1" if="HXCPP_WASM_WORKERS" />
 
   <section if="HXCPP_LINK_MEMORY_GROWTH" unless="HXCPP_LINK_NO_MEMORY_GROWTH" >
      <flag value="-s" />
@@ -228,6 +230,10 @@
   <flag value="--Wno-limited-postlink-optimizations" unless="HXCPP_NO_GC_LINK" />
   <flag name="-s" value="BINARYEN_EXTRA_PASSES='--spill-pointers'" unless="HXCPP_NO_GC_LINK" />
   <flag value="--profiling-funcs" unless="HXCPP_NO_GC_LINK" />
+  <section if="HXCPP_WASM_WORKERS" unless="HXCPP_NO_GC_LINK" >
+     <flag value="--post-js" />
+     <flag value="${HXCPP}/toolchain/emscripten-wasm-workers.js" />
+  </section>
   <section unless="HXCPP_LINK_NO_EXCEPTIONS" >
      <flag name="-s" value="DISABLE_EXCEPTION_CATCHING=0" if="HXCPP_NO_WASM_EXEPTIONS" />
      <flag value="-fwasm-exceptions" unless="HXCPP_NO_WASM_EXEPTIONS" />
