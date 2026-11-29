@@ -396,6 +396,7 @@ class Compiler
       var exe = asm ? inFile.getAsmExe(mAsmExe) : nvcc ? BuildTool.getNvcc() : mExe;
       var nasm = asm && (exe.endsWith("nasm") || exe.endsWith("nasm.exe"));
       var armasm = asm && isArmasm(exe);
+      var masm = asm && !nasm && !armasm;
       var isRc =  mRcExe!=null && inFile.isResource();
       if (isRc)
          exe = mRcExe;
@@ -451,7 +452,7 @@ class Compiler
          }
          else
          {
-            if (isRc)
+            if (isRc || masm)
                delayedFilename = (new Path( inFile.mDir + inFile.mName)).toString();
             else
                args.push( (new Path( inFile.mDir + inFile.mName)).toString() );
