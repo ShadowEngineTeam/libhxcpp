@@ -2010,7 +2010,9 @@ class BuildTool
                         var value = def.substr(equals+1);
                         if (name=="hxcpp")
                         {
-                           generatedFor = value;
+                           // The define comes first, then the line Haxe adds from haxelib's output
+                           if (generatedFor==null)
+                              generatedFor = value;
                         }
                         else if (name=="destination")
                             destination = value;
