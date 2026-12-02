@@ -8286,6 +8286,12 @@ public:
    {
       if (inTop)
       {
+         #ifdef __EMSCRIPTEN__
+         // Callbacks from JavaScript start at the base of the stack, above where the thread
+         //  first came in, so scan up to the base
+         inTop = (int *)emscripten_stack_get_base();
+         #endif
+
          if (!mTopOfStack)
             mTopOfStack = inTop;
          // EMSCRIPTEN the stack grows upwards - not wasm.
