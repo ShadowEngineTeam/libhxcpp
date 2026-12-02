@@ -59,7 +59,7 @@
 
 <set name="EMSCRIPTEN_ROOT" value="${EMSDK}/upstream/emscripten" if="EMSDK" unless="EMSCRIPTEN_ROOT" />
 
-<!-- HXCPP_WASM_PTHREADS builds with real threads: -pthread, and a pool of workers made before main runs, so a
+<!-- HXCPP_WASM_PTHREADS (on unless HXCPP_NO_WASM_PTHREADS, see setup.xml) builds with real threads: -pthread, and a pool of workers made before main runs, so a
      thread can start while the main thread waits for it. Set HXCPP_WASM_PTHREAD_POOL_SIZE for more than 4 threads.
      It sits next to HXCPP_WASM_WORKERS, which audio worklets need, so both can be set. The thread files are
      chosen in haxe-target-threads.xml from HXCPP_WASM_PTHREADS, as this file is read after it -->

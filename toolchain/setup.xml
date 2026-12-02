@@ -9,6 +9,9 @@
       <set name="HXCPP_COMPILE_THREADS" value="1" if="emscripten"  />  
    </section>
 
+   <!-- Emscripten builds have real threads, HXCPP_NO_WASM_PTHREADS leaves them single threaded -->
+   <set name="HXCPP_WASM_PTHREADS" value="1" if="emscripten" unless="HXCPP_NO_WASM_PTHREADS" />
+
 </xml>
 
 
