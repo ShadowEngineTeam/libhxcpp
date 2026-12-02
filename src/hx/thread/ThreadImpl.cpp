@@ -95,8 +95,8 @@ namespace
 
 hx::thread::Thread hx::thread::Thread_obj::create(CreateFunction job)
 {
-#ifdef __EMSCRIPTEN__
-	return hx::Throw(HX_CSTRING("Threads are not supported on Emscripten"));
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+	return hx::Throw(HX_CSTRING("Threads are not supported on Emscripten without pthreads, build with HXCPP_WASM_PTHREADS"));
 #else
 
 	auto semaphore = new hx::thread::CountingSemaphore_obj(0);

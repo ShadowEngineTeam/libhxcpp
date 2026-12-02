@@ -25,9 +25,11 @@
 
   <section unless="windows||apple||linux||android">
     <!-- Single-threaded, as emscripten-toolchain.xml sets HXCPP_SINGLE_THREADED_APP, which is not set yet here -->
-    <file name="src/hx/thread/CountingSemaphore.singlethreaded.cpp" if="emscripten" unless="HXCPP_MULTI_THREADED_APP"/>
+    <file name="src/hx/thread/CountingSemaphore.singlethreaded.cpp" if="emscripten" unless="HXCPP_MULTI_THREADED_APP||HXCPP_WASM_PTHREADS"/>
+    <!-- A pthreads build has sem_t, which musl implements on futexes -->
+    <file name="src/hx/thread/CountingSemaphore.posix.cpp" if="emscripten HXCPP_WASM_PTHREADS"/>
     <file name="src/hx/thread/CountingSemaphore.unsupported.cpp" unless="emscripten" />
-    <file name="src/hx/thread/CountingSemaphore.unsupported.cpp" if="emscripten HXCPP_MULTI_THREADED_APP"/>
+    <file name="src/hx/thread/CountingSemaphore.unsupported.cpp" if="emscripten HXCPP_MULTI_THREADED_APP" unless="HXCPP_WASM_PTHREADS"/>
     <file name="src/hx/thread/ThreadImpl.noop.cpp"/>
   </section>
 
