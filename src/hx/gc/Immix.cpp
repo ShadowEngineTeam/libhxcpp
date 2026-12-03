@@ -7,6 +7,10 @@
 #include "../Hash.h"
 #include "../FastMutex.h"
 #include "GcRegCapture.h"
+
+#ifdef HXCPP_MIMALLOC
+extern "C" void mi_collect(bool force);
+#endif
 #include <unordered_set>
 #include <unordered_map>
 #include <mutex>
@@ -7076,6 +7080,13 @@ public:
       }
       #endif
 
+
+      #ifdef HXCPP_MIMALLOC
+      // mimalloc gives freed memory back to the system only once it needs new pages or is asked to,
+      // so what the GC, Lua and native code freed would stay in use while the game reuses old pages
+      if (full)
+         mi_collect(true);
+      #endif
 
       STAMP(t5)
 

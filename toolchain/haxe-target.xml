@@ -216,6 +216,7 @@
 
 <files id="runtime" dir="${HXCPP}" tags="haxe" >
   <depend files="hxcpp-depends"/>
+  <compilerflag value="-DHXCPP_MIMALLOC" if="HXCPP_MIMALLOC"/>
   <options name="Options.txt"/>
   <depend name="${HXCPP}/src/hx/Hash.h"/>
   <depend name="${HXCPP}/src/hx/Unicase.h"/>

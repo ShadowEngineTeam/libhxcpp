@@ -4,7 +4,14 @@
 #define _GNU_SOURCE
 #endif
 
+// Without NDEBUG mimalloc checks itself and fills freed memory, which is slow
+#ifndef MI_DEBUG
+#define MI_DEBUG 0
+#endif
 #define MI_MALLOC_OVERRIDE 1
+// new and delete are left to libstdc++, or to a library that defines its own like hxluau's cffi, and reach mimalloc
+// through malloc and free
+#define MI_NO_OVERRIDE_CXX 1
 #include "static.c"
 
 #include <dlfcn.h>

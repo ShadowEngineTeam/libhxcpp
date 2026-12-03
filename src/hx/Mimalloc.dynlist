@@ -7,6 +7,5 @@
   strdup; strndup;
   __libc_malloc; __libc_calloc; __libc_realloc; __libc_free; __libc_cfree;
   __libc_memalign; __libc_valloc; __libc_pvalloc; __posix_memalign;
-  _Znw*; _Zna*; _Zdl*; _Zda*;
   dlopen;
 };
