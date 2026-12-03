@@ -23,6 +23,8 @@ size_t CopyStackWords(void **outWords, void *inFrom, int *inTopOfStack)
       return 0;
 
    size_t words = (size_t)(to - from);
+   if (words == 0)
+      return 0;
    if (words > CAPTURE_FRAME_WORDS)
       words = CAPTURE_FRAME_WORDS;
    // Not memcpy, which AddressSanitizer checks even here
