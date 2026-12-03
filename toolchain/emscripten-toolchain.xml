@@ -201,6 +201,8 @@
      <flag value="-pthread" />
      <flag value="-sPTHREAD_POOL_SIZE=${HXCPP_WASM_PTHREAD_POOL_SIZE}" />
   </section>
+  <!-- dlmalloc, the default, takes one lock for every thread -->
+  <flag value="-sMALLOC=mimalloc" if="HXCPP_MULTI_THREADED_APP" />
 
   <section if="HXCPP_LINK_MEMORY_GROWTH" unless="HXCPP_LINK_NO_MEMORY_GROWTH" >
      <flag value="-s" />
