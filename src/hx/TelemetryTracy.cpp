@@ -97,6 +97,34 @@ namespace
 		}
 	}
 
+	// Hold a reference to small objects when their thread is destroyed, until Tracy can learn they've been freed.
+	// Only used by tlmDestroy and GC sweep, which both run under the gThreadStateChangeLock mutex.
+	hx::QuickVec<void*> orphanedSmallAllocs;
+
+	// Tracy receives name pointers from HXCPP and reads them from its thread.
+	// If the pointer is then freed, Tracy can't identify the frame set or plot.
+	// (This is mainly an issue for non-ASCII strings!)
+	// We use a set so each unique name is only stored once, and never free it so Tracy can read the names while the program is shutting down.
+	std::unordered_set<std::string>* internedNames = new std::unordered_set<std::string>();
+	std::mutex internedNamesLock;
+
+	// Store the provided name as a UTF-8 pointer that Tracy can always access.
+	const char* internName(const String& name)
+	{
+		if (!name.raw_ptr())
+		{
+			return nullptr;
+		}
+
+		hx::strbuf buffer;
+		int byteLength = 0;
+		const char* utf8 = name.utf8_str(&buffer, false, &byteLength);
+
+		std::lock_guard<std::mutex> lock(internedNamesLock);
+
+		return internedNames->emplace(utf8, byteLength).first->c_str();
+	}
+
 	bool isLargeObject(void* ptr)
 	{
 		auto ptrHeader = reinterpret_cast<size_t>(ptr) - sizeof(int);

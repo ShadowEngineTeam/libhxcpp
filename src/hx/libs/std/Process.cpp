@@ -404,7 +404,7 @@ static String TQuoted(const T *ptr, int len)
    int qlen = (int)quoted.size();
    quoted.push_back('\0');
 
-   return String::create( &quoted[0], qlen );
+   return String::create( quoted.data(), qlen );
 }
 
 static String quoteString(String v)
@@ -796,7 +796,7 @@ int _hx_std_process_stdout_read( Dynamic handle, Array<unsigned char> buf, int p
       return 0;
    vprocess *p = getProcess(handle);
 
-   unsigned char * volatile dest = &buf[0];
+   unsigned char * volatile dest = buf->Pointer();
    hx::EnterGCFreeZone();
    #ifdef NEKO_WINDOWS
    DWORD nbytes = 0;
@@ -836,7 +836,7 @@ int _hx_std_process_stderr_read( Dynamic handle, Array<unsigned char> buf, int p
       return 0;
    vprocess *p = getProcess(handle);
 
-   unsigned char * volatile dest = &buf[0];
+   unsigned char * volatile dest = buf->Pointer();
    hx::EnterGCFreeZone();
    #ifdef NEKO_WINDOWS
    DWORD nbytes = 0;
@@ -908,7 +908,7 @@ int _hx_std_process_stdin_write( Dynamic handle, Array<unsigned char> buf, int p
       return 0;
    vprocess *p = getProcess(handle);
 
-   unsigned char * volatile src = &buf[0];
+   unsigned char * volatile src = buf->Pointer();
 
 
    hx::EnterGCFreeZone();

@@ -18,6 +18,9 @@ typedef int SOCKET;
 #if defined(NEKO_MAC)
 #include <Security/Security.h>
 #endif
+#if defined(IPHONE) || defined(APPLETV)
+#include <CoreFoundation/CoreFoundation.h>
+#endif
 
 typedef size_t socket_int;
 
@@ -1079,11 +1082,11 @@ static void cert_parse_error( int r, String inWhere, bool inDirectory ){
 }
 
 Dynamic _hx_ssl_cert_load_file( String file ){
-	int r;
 	sslcert *cert = new sslcert();
 	cert->create( NULL );
    hx::strbuf buf;
-	if( (r = mbedtls_x509_crt_parse_file(cert->c, file.utf8_str(&buf))) != 0 ){
+	int r = mbedtls_x509_crt_parse_file(cert->c, file.utf8_str(&buf));
+	if( r != 0 ){
 		cert->destroy();
 		cert_parse_error(r, file, false);
 	}
@@ -1091,11 +1094,11 @@ Dynamic _hx_ssl_cert_load_file( String file ){
 }
 
 Dynamic _hx_ssl_cert_load_path( String path ){
-	int r;
 	sslcert *cert = new sslcert();
 	cert->create( NULL );
    hx::strbuf buf;
-	if( (r = mbedtls_x509_crt_parse_path(cert->c, path.utf8_str(&buf))) != 0 ){
+	int r = mbedtls_x509_crt_parse_path(cert->c, path.utf8_str(&buf));
+	if( r != 0 ){
 		cert->destroy();
 		cert_parse_error(r, path, true);
 	}

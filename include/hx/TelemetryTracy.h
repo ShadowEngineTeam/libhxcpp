@@ -94,4 +94,11 @@ void __hxcpp_tracy_zone_name(::String name);
 void __hxcpp_tracy_zone_color(int color);
 void __hxcpp_tracy_zone_value(::cpp::Int64 value);
 
+// Sets the properties of the current zone on the calling thread (either a manual zone or function zone).
+// No-op if the function zone was skipped.
+void __hxcpp_tracy_zone_text(::String text);
+void __hxcpp_tracy_zone_name(::String name);
+void __hxcpp_tracy_zone_color(int color);
+void __hxcpp_tracy_zone_value(::cpp::Int64 value);
+
 #endif
