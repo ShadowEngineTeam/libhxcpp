@@ -339,6 +339,8 @@
   <files id="rc" unless="static_link" />
   <lib name="-lpthread" if="linux" unless="static_link" />
   <lib name="-ldl" if="linux" unless="static_link||bsd" />
+  <!-- 32-bit x86 has no inline 8-byte atomics -->
+  <lib name="-latomic" if="linux HXCPP_M32" unless="static_link" />
 </target>
 
 
