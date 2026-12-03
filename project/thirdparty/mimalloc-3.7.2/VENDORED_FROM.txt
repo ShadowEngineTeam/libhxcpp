@@ -1,0 +1,4 @@
+a959ed113802407dfc01bc6a53a5a60fc6ec6f54 (microsoft/mimalloc main3, its default branch)
+
+Only src/, include/ and LICENSE, without the readme.md files. src/prim/emscripten, osx, wasi and windows are
+removed, as only Linux builds it. src/hx/Mimalloc.c builds it into Linux executables.

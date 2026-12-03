@@ -11,6 +11,9 @@
 <set name="HXCPP_THREAD_XML" value="${HXCPP}/toolchain/haxe-target-threads.xml" unless="HXCPP_THREAD_XML"/>
 <set name="HXCPP_ATOMIC_XML" value="${HXCPP}/toolchain/haxe-target-atomic.xml" unless="HXCPP_ATOMIC_XML"/>
 
+<!-- Linux executables replace the system malloc with mimalloc, HXCPP_NO_MIMALLOC keeps glibc's -->
+<set name="HXCPP_MIMALLOC" value="1" if="linux" unless="HXCPP_NO_MIMALLOC||android||static_link||dll_link" />
+
 <!-- You can override the exes an "exe" section on your own .hxcpp_config -->
 <!-- You can use replace="1" to change the compiler, or omit to add flags -->
 
@@ -200,6 +203,17 @@
   <cache value="1" project="hxcpp-tracy" asLibrary="true" />
 </files>
 
+<files id="mimalloc" dir="${HXCPP}" tags="haxe" >
+  <compilerflag value="-I${HXCPP}/project/thirdparty/mimalloc-3.7.2/include"/>
+  <compilerflag value="-I${HXCPP}/project/thirdparty/mimalloc-3.7.2/src"/>
+  <compilerflag value="-fno-builtin-malloc"/>
+  <compilerflag value="-ftls-model=initial-exec"/>
+  <compilerflag value="-fvisibility=hidden"/>
+  <depend name="${HXCPP}/project/thirdparty/mimalloc-3.7.2/include/mimalloc.h"/>
+
+  <file name="src/hx/Mimalloc.c"/>
+</files>
+
 <files id="runtime" dir="${HXCPP}" tags="haxe" >
   <depend files="hxcpp-depends"/>
   <options name="Options.txt"/>
@@ -318,6 +332,9 @@
   <files id="runtime" unless="dll_import" />
   <files id="cppia" if="scriptable" />
   <files id="tracy" if="HXCPP_TRACY" />
+  <files id="mimalloc" if="HXCPP_MIMALLOC" />
+  <!-- Libraries loaded later with dlopen only see what the executable exports -->
+  <lib name="-Wl,--dynamic-list=${HXCPP}/src/hx/Mimalloc.dynlist" if="HXCPP_MIMALLOC" />
   <files id="rc" unless="static_link" />
   <lib name="-lpthread" if="linux" unless="static_link" />
   <lib name="-ldl" if="linux" unless="static_link||bsd" />

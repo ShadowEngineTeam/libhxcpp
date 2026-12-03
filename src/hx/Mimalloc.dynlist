@@ -1,0 +1,12 @@
+{
+  malloc; calloc; realloc; free; cfree;
+  reallocarray; reallocarr; reallocf;
+  memalign; posix_memalign; aligned_alloc; valloc; pvalloc;
+  malloc_usable_size; malloc_size; malloc_good_size;
+  free_sized; free_aligned_sized; vfree;
+  strdup; strndup;
+  __libc_malloc; __libc_calloc; __libc_realloc; __libc_free; __libc_cfree;
+  __libc_memalign; __libc_valloc; __libc_pvalloc; __posix_memalign;
+  _Znw*; _Zna*; _Zdl*; _Zda*;
+  dlopen;
+};

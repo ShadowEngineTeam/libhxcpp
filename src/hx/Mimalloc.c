@@ -1,0 +1,38 @@
+// mimalloc in place of the system malloc, built into the executable: its malloc, free and the rest are found
+// before glibc's, so every library in the process allocates from it, ones loaded later with dlopen too
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
+#define MI_MALLOC_OVERRIDE 1
+#include "static.c"
+
+#include <dlfcn.h>
+
+// A library opened with RTLD_DEEPBIND looks up symbols in itself and its own dependencies first, so it would
+// take glibc's malloc and free while everything else uses mimalloc. The flag is dropped so it shares ours.
+// The real dlopen is reached with a tail call: glibc reads its caller's return address to know whose
+// RUNPATH and $ORIGIN to search, and that has to stay the library that called dlopen.
+typedef void *(*DlopenFunc)(const char *, int);
+
+static DlopenFunc hxRealDlopen(void)
+{
+   static DlopenFunc real = 0;
+   if (!real)
+      real = (DlopenFunc)dlsym(RTLD_NEXT, "dlopen");
+   return real;
+}
+
+#if defined(__clang__)
+#define HX_TAIL_CALL __attribute__((musttail))
+#define HX_SIBLING_CALLS
+#else
+#define HX_TAIL_CALL
+#define HX_SIBLING_CALLS __attribute__((optimize("O2", "optimize-sibling-calls")))
+#endif
+
+HX_SIBLING_CALLS __attribute__((visibility("default"))) void *dlopen(const char *file, int mode)
+{
+   DlopenFunc real = hxRealDlopen();
+   HX_TAIL_CALL return real(file, mode & ~RTLD_DEEPBIND);
+}
