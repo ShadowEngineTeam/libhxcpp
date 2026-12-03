@@ -68,6 +68,8 @@
 <set name="HXCPP_SINGLE_THREADED_APP" value="1" unless="HXCPP_MULTI_THREADED_APP" />
 
 <set name="HXCPP_LINK_MEMORY_GROWTH" value="1" unless="HXCPP_LINK_NO_MEMORY_GROWTH" />
+<!-- Resizable buffers for threads with memory growth: where the browser has them (1), or always (2, Firefox 154+) -->
+<set name="HXCPP_WASM_GROWABLE_ARRAYBUFFERS" value="1" unless="HXCPP_WASM_GROWABLE_ARRAYBUFFERS" />
 <set name="HXCPP_LINK_STACK_SIZE" value="5MB" unless="HXCPP_LINK_STACK_SIZE || HXCPP_LINK_NO_STACK_SIZE" />
 
 <path name="${EMSDK}" if="EMSDK" />
@@ -207,6 +209,10 @@
   <section if="HXCPP_LINK_MEMORY_GROWTH" unless="HXCPP_LINK_NO_MEMORY_GROWTH" >
      <flag value="-s" />
      <flag value="ALLOW_MEMORY_GROWTH=1" />
+     <section if="HXCPP_WASM_PTHREADS" >
+        <flag value="-sGROWABLE_ARRAYBUFFERS=${HXCPP_WASM_GROWABLE_ARRAYBUFFERS}" />
+        <flag value="-Wno-pthreads-mem-growth" />
+     </section>
   </section>
 
   <section if="HXCPP_LINK_STACK_SIZE" unless="HXCPP_LINK_NO_STACK_SIZE" >
