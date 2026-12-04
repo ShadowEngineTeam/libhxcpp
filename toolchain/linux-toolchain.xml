@@ -50,6 +50,7 @@
   <flag value="-fpic"/>
   <flag value="-fPIC"/>
   <flag value="-Wno-overflow" />
+  <flag value="-Wno-parentheses" />
   <cppflag value="-Wno-invalid-offsetof" />
   <flag value="-fsanitize=${HXCPP_SANITIZE}" if="HXCPP_SANITIZE"/>
   <flag value="-fno-omit-frame-pointer" if="HXCPP_SANITIZE"/>
