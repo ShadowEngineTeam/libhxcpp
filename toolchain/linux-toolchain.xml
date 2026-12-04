@@ -45,6 +45,8 @@
   <flag value="-Wno-profile-instr-out-of-date" if="HXCPP_PGO_USE HXCPP_PGO_CLANG"/>
   <flag value="-fvisibility=hidden"/>
   <cppflag value="-frtti"/>
+  <pchflag value="-x" />
+  <pchflag value="c++-header" />
   <flag value="-g" if="HXCPP_DEBUG_LINK"/>
   <flag value="-O2" unless="debug"/>
   <flag value="-fpic"/>
