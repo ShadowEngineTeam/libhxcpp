@@ -12,7 +12,15 @@
 // new and delete are left to libstdc++, or to a library that defines its own like hxluau's cffi, and reach mimalloc
 // through malloc and free
 #define MI_NO_OVERRIDE_CXX 1
+// glibc's malloc_usable_size takes a void *, mimalloc's a const void *, which GCC warns of where one aliases the other
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wattribute-alias"
+#endif
 #include "static.c"
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 #include <dlfcn.h>
 

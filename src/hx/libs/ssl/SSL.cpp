@@ -1016,34 +1016,19 @@ Dynamic _hx_ssl_cert_load_defaults(){
 	if( chain != NULL )
 		return chain;
 #elif defined(NEKO_MAC) && !defined(IPHONE) && !defined(APPLETV)
-	CFMutableDictionaryRef search;
-	CFArrayRef result;
-	SecKeychainRef keychain;
-	SecCertificateRef item;
-	CFDataRef dat;
 	sslcert *chain = NULL;
 
-	// Load keychain
-	if( SecKeychainOpen("/System/Library/Keychains/SystemRootCertificates.keychain",&keychain) != errSecSuccess )
-		return null();
-
-	// Search for certificates. Every CF object created or copied here is
-	// released: this runs for every TLS connection, and the matching array
-	// alone holds the whole system root store (hundreds of KB).
-	search = CFDictionaryCreateMutable( NULL, 0, NULL, NULL );
-	CFArrayRef searchList = CFArrayCreate(NULL, (const void **)&keychain, 1, NULL);
-	CFDictionarySetValue( search, kSecClass, kSecClassCertificate );
-	CFDictionarySetValue( search, kSecMatchLimit, kSecMatchLimitAll );
-	CFDictionarySetValue( search, kSecReturnRef, kCFBooleanTrue );
-	CFDictionarySetValue( search, kSecMatchSearchList, searchList );
-	result = NULL;
-	if( SecItemCopyMatching( search, (CFTypeRef *)&result ) == errSecSuccess && result ){
+	// The system's root certificates. Every CF object copied here is
+	// released: this runs for every TLS connection, and the array alone
+	// holds the whole system root store (hundreds of KB).
+	CFArrayRef result = NULL;
+	if( SecTrustCopyAnchorCertificates( &result ) == errSecSuccess && result ){
 		CFIndex n = CFArrayGetCount( result );
 		for( CFIndex i = 0; i < n; i++ ){
-			item = (SecCertificateRef)CFArrayGetValueAtIndex( result, i );
+			SecCertificateRef item = (SecCertificateRef)CFArrayGetValueAtIndex( result, i );
 
 			// Get certificate in DER format
-			dat = SecCertificateCopyData( item );
+			CFDataRef dat = SecCertificateCopyData( item );
 			if( dat ){
 				if( chain == NULL ){
 					chain = new sslcert();
@@ -1055,9 +1040,6 @@ Dynamic _hx_ssl_cert_load_defaults(){
 		}
 	}
 	if( result ) CFRelease( result );
-	CFRelease( search );
-	CFRelease( searchList );
-	CFRelease(keychain);
 	if( chain != NULL )
 		return chain;
 #elif defined(IPHONE) || defined(APPLETV)

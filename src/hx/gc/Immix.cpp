@@ -5214,7 +5214,7 @@ public:
             {
                //GCLOG("  patch object to  %p -> %p\n", *ioPtr,  (*(hx::Object ***)ioPtr)[0]);
                // Copied: the moved object may be only 4-byte aligned
-               memcpy(ioPtr, *ioPtr, sizeof(*ioPtr));
+               memcpy((void *)ioPtr, (const void *)*ioPtr, sizeof(*ioPtr));
                //GCLOG("    %08x %08x ...\n", ((int *)(*ioPtr))[0], ((int *)(*ioPtr))[1] );
             }
          }
@@ -5224,7 +5224,7 @@ public:
             if ( ((*(unsigned int **)ioPtr)[-1]) == IMMIX_OBJECT_HAS_MOVED )
             {
                //GCLOG("  patch reference to  %p -> %p\n", *ioPtr,  (*(void ***)ioPtr)[0]);
-               memcpy(ioPtr, *ioPtr, sizeof(*ioPtr));
+               memcpy((void *)ioPtr, (const void *)*ioPtr, sizeof(*ioPtr));
                //GCLOG("    %08x %08x ...\n", ((int *)(*ioPtr))[0], ((int *)(*ioPtr))[1] );
             }
          }

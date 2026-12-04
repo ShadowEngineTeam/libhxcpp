@@ -55,8 +55,8 @@ struct Deque : public Array_obj<Dynamic>
 			// to and not those they come from, so it scans the queue again
 			HX_INCREMENTAL_MUTATION(this);
 			int remaining = length - head;
-			::memmove(items, items + head, remaining * sizeof(Dynamic));
-			::memset(items + remaining, 0, head * sizeof(Dynamic));
+			::memmove((void *)items, (const void *)(items + head), remaining * sizeof(Dynamic));
+			::memset((void *)(items + remaining), 0, head * sizeof(Dynamic));
 			length = remaining;
 			head = 0;
 		}
@@ -92,8 +92,8 @@ struct Deque : public Array_obj<Dynamic>
 			hx::Throw( HX_CSTRING("Array allocation too large") );
 		reserve(count + gap);
 		Dynamic *items = (Dynamic *)mBase;
-		::memmove(items + gap, items, count * sizeof(Dynamic));
-		::memset(items, 0, gap * sizeof(Dynamic));
+		::memmove((void *)(items + gap), (const void *)items, count * sizeof(Dynamic));
+		::memset((void *)items, 0, gap * sizeof(Dynamic));
 		length = count + gap;
 		head = gap;
 	}

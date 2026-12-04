@@ -491,7 +491,7 @@ struct Hash : public HashBase< typename ELEMENT::Key >
       // Int, Float, Int64 and null values reach nothing to mark, and the map
       //  keeps this storage until it converts to another Hash. The walk took
       //  longer than the rest of a minor collection (libhxcpp #333)
-      enum { ManagedValues = StoreOf<Value>::store==hashString || StoreOf<Value>::store==hashObject };
+      enum { ManagedValues = (int)StoreOf<Value>::store==(int)hashString || (int)StoreOf<Value>::store==(int)hashObject };
       if (!Element::WeakKeys || !Element::ManageKeys || !ManagedValues)
          return false;
 
