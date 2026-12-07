@@ -1,9 +1,90 @@
 import sys.FileSystem;
+import haxe.io.Path;
 
 class CompileCache
 {
    public static var hasCache = false;
    public static var compileCache:String;
+
+   // Builds that share the cache can make the same entry at the same time,
+   //  or read one while another build writes it. So an entry is made under a
+   //  name of the build's own and moved to its name in one step
+   static var tempTag:String = null;
+   static var tempCount = 0;
+
+   // A name of this build's own beside inName, keeping inName's extension
+   public static function getTempName(inName:String, inKind:String = "tmp")
+   {
+      if (tempTag==null)
+         tempTag = haxe.crypto.Md5.encode(Sys.getCwd() + " " + Sys.time() + " " + Math.random() + " " + Sys.args().join(" ")).substr(0,8);
+      var ext = Path.extension(inName);
+      var dotExt = ext=="" ? "" : "." + ext;
+      return inName.substr(0, inName.length - dotExt.length) + "." + inKind + "-" + tempTag + "-" + (tempCount++) + dotExt;
+   }
+
+   public static function tryRename(inFrom:String, inTo:String)
+   {
+      try
+      {
+         FileSystem.rename(inFrom, inTo);
+         return true;
+      }
+      catch(e:Dynamic) { }
+      return false;
+   }
+
+   // Removes a file, or a directory and what is in it, as far as it can
+   public static function removeEntry(inPath:String)
+   {
+      try
+      {
+         if (FileSystem.isDirectory(inPath))
+         {
+            for(item in FileSystem.readDirectory(inPath))
+               removeEntry(inPath + "/" + item);
+            FileSystem.deleteDirectory(inPath);
+         }
+         else
+            FileSystem.deleteFile(inPath);
+      }
+      catch(e:Dynamic) { }
+   }
+
+   // Moves inMade, a file or directory this build made beside inName, to
+   //  inName in one step. Windows renames onto nothing that is there, and
+   //  POSIX onto no directory with files in it. So when inName is there and
+   //  inUsable says it will do, another build made the same entry first, and
+   //  this one is dropped. An older one is moved aside and removed, trying
+   //  for inSeconds while another build has it open, as Windows renames no
+   //  file that is open. Returns false when the older one stays
+   public static function putInPlace(inMade:String, inName:String, inUsable:Void->Bool, inSeconds:Float):Bool
+   {
+      var giveUp = Sys.time() + inSeconds;
+      while(true)
+      {
+         if (tryRename(inMade, inName))
+            return true;
+         if (FileSystem.exists(inName) && inUsable())
+         {
+            removeEntry(inMade);
+            return true;
+         }
+         var old = getTempName(inName, "old");
+         if (tryRename(inName, old))
+         {
+            if (tryRename(inMade, inName))
+            {
+               removeEntry(old);
+               return true;
+            }
+            removeEntry(old);
+            continue;
+         }
+         if (Sys.time() >= giveUp)
+            return false;
+         Sys.sleep(0.1);
+      }
+   }
 
 
    public static function init(inDefines:Map<String, String>) : Bool
@@ -71,15 +152,11 @@ class CompileCache
    }
 */
 
+   // The directory is made by Compiler.precompile, under a name of its own
+   //  and then moved here whole
    public static function getPchDir(inProject:String,hash:String)
    {
-      var dir = compileCache + "/" + inProject + "/pch" + hash.substr(0,8);
-      try
-      {
-         if (!FileSystem.exists(dir))
-            PathManager.mkdir(dir);
-      } catch(e:Dynamic) { }
-      return dir;
+      return compileCache + "/" + inProject + "/pch" + hash.substr(0,8);
    }
 
    public static function getCacheName(inProject:String,hash:String,inExt:String)
@@ -109,6 +186,88 @@ class CompileCache
       return true;
    }
 
+   // Trimming keeps what builds use, but reusing an entry leaves it as it
+   //  was: an object up to date in the cache is linked from there, and
+   //  Windows does not update access times. Changing an object's date would
+   //  relink every build. So each target lists here the entries its last
+   //  build used, and the list's date is when it used them
+   static inline var USE_DIR = ".used";
+
+   public static function recordUse(inTarget:String, inEntries:Array<String>)
+   {
+      if (!hasCache)
+         return;
+      var prefix = compileCache + "/";
+      var seen = new Map<String,Bool>();
+      var names = new Array<String>();
+      for(entry in inEntries)
+      {
+         entry = entry.split("\\").join("/");
+         if (!StringTools.startsWith(entry, prefix))
+            continue;
+         var parts = entry.substr(prefix.length).split("/");
+         if (parts.length<2)
+            continue;
+         // A precompiled header's directory is used as a whole
+         var name = parts[1].substr(0,3)=="pch" ? parts[0] + "/" + parts[1] : parts.join("/");
+         if (!seen.exists(name))
+         {
+            seen.set(name,true);
+            names.push(name);
+         }
+      }
+      names.sort(Reflect.compare);
+      var content = names.join("\n");
+      var dir = compileCache + "/" + USE_DIR;
+      var record = dir + "/" + haxe.crypto.Md5.encode(inTarget);
+      try
+      {
+         // The same entries recorded within the hour is near enough
+         if (FileSystem.exists(record) && Date.now().getTime() - FileSystem.stat(record).mtime.getTime() < 3600 * 1000.0 &&
+               sys.io.File.getContent(record)==content)
+            return;
+         if (!FileSystem.exists(dir))
+            PathManager.mkdir(dir);
+         sys.io.File.saveContent(record, content);
+      }
+      catch(e:Dynamic)
+      {
+         Log.v('Could not record the cache entries used in $record: $e');
+      }
+   }
+
+   // When each entry was last used, as far as the records tell
+   static function readUse(ioRecords:Array<{ filename:String, time:Float }>)
+   {
+      var used = new Map<String,Float>();
+      var dir = compileCache + "/" + USE_DIR;
+      if (!FileSystem.exists(dir) || !FileSystem.isDirectory(dir))
+         return used;
+      for(file in FileSystem.readDirectory(dir))
+      {
+         var filename = dir + "/" + file;
+         try
+         {
+            var time = FileSystem.stat(filename).mtime.getTime();
+            ioRecords.push( { filename:filename, time:time } );
+            for(name in sys.io.File.getContent(filename).split("\n"))
+               if (name!="" && (!used.exists(name) || used.get(name)<time))
+                  used.set(name, time);
+         }
+         catch(e:Dynamic) { }
+      }
+      return used;
+   }
+
+   // When a file in the cache was last used: its own dates, or the last record
+   //  that lists it. A precompiled header's directory is recorded as a whole
+   static function lastUse(inUsed:Map<String,Float>, inProject:String, inDir:String, inFile:String, inInfo:sys.FileStat)
+   {
+      var time = inInfo.atime==null ? inInfo.mtime.getTime() : Math.max(inInfo.atime.getTime(),inInfo.mtime.getTime());
+      var name = inDir.substr(0,3)=="pch" ? inProject + "/" + inDir : inProject + "/" + inDir + "/" + inFile;
+      return inUsed.exists(name) ? Math.max(time, inUsed.get(name)) : time;
+   }
+
    public static function clear(inDays:Int,inMB:Int,inLogInfo:Bool,inProject:String)
    {
       try
@@ -120,10 +279,15 @@ class CompileCache
         var tooOld = Date.now().getTime() - inDays * 24 * 3600 * 1000.0;
         var sizeKB:Float = 0;
         var fileInfo = [];
+        var records = [];
+        var used = readUse(records);
 
         for(project in projects)
         {
            if (inProject!=null && inProject!=project)
+              continue;
+           // Not the use records, nor the time of the last trim
+           if (project.substr(0,1)==".")
               continue;
            var projectHasDirs = false;
            var projDir = compileCache + "/" + project;
@@ -152,18 +316,14 @@ class CompileCache
                  if (inDays>0)
                  {
                     var info = FileSystem.stat(filename);
-                    var atime = info.atime;
-                    var time = atime==null ? info.mtime.getTime() :
-                                Math.max(info.atime.getTime(),info.mtime.getTime() );
+                    var time = lastUse(used, project, dir, file, info);
                     if (time>=tooOld)
                        doDelete = false;
                  }
                  else if (inMB>0)
                  {
                     var info = FileSystem.stat(filename);
-                    var atime = info.atime;
-                    var time = atime==null ? info.mtime.getTime() :
-                                Math.max(info.atime.getTime(),info.mtime.getTime() );
+                    var time = lastUse(used, project, dir, file, info);
                     fileInfo.push( {filename:filename, time:time, size:info.size } );
                     sizeKB += info.size/1024;
                     doDelete = false;
@@ -211,6 +371,9 @@ class CompileCache
            }
         }
           
+        // A record older than every entry kept keeps nothing. Trimming one
+        //  project leaves the records, which list others' entries too
+        var recordsBefore:Null<Float> = inDays>0 ? tooOld : null;
         if (inMB*1024<sizeKB)
         {
            // newest first
@@ -225,6 +388,8 @@ class CompileCache
               }
               else
               {
+                 if (recordsBefore==null && inProject==null)
+                    recordsBefore = info.time;
                  try
                  {
                     FileSystem.deleteFile(info.filename);
@@ -237,6 +402,12 @@ class CompileCache
               }
            }
         }
+        if (inDays<=0 && inMB<=0 && inProject==null)
+           recordsBefore = Math.POSITIVE_INFINITY;
+        if (recordsBefore!=null)
+           for(record in records)
+              if (record.time<recordsBefore)
+                 try { FileSystem.deleteFile(record.filename); } catch(e:Dynamic) { }
 
         var t = haxe.Timer.stamp()-t0;
         var projString = inProject==null ? "" : ' from project $inProject';
@@ -265,10 +436,13 @@ class CompileCache
         var projects = FileSystem.readDirectory(compileCache);
         var size = 0.0;
         var count = 0;
+        var used = inDetails ? readUse([]) : null;
 
         for(project in projects)
         {
            if (inProject!=null && inProject!=project)
+              continue;
+           if (project.substr(0,1)==".")
               continue;
            var projSize = size;
            var projCount = count;
@@ -288,10 +462,9 @@ class CompileCache
                  var info = FileSystem.stat(filename);
                  if (inDetails)
                  {
-                    var atime = info.atime;
-                    if (atime==null || atime.getTime()<info.mtime.getTime())
-                       atime = info.mtime;
-                    Sys.println('$filename : ${info.size} bytes, $atime');
+                    // Last used, as trimming takes it
+                    var time = lastUse(used, project, dir, file, info);
+                    Sys.println('$filename : ${info.size} bytes, ${Date.fromTime(time)}');
                  }
                  count++;
                  size += info.size;

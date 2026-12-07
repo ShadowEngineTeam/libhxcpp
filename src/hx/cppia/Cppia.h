@@ -228,7 +228,7 @@ struct CppiaExpr : public CppiaOwned<CppiaExpr>
 
    virtual ExprType    getType() { return etObject; }
 
-   virtual int         runInt(CppiaCtx *ctx)    { return runFloat(ctx); }
+   virtual int         runInt(CppiaCtx *ctx)    { return hx::DoubleToInt(runFloat(ctx)); }
    virtual Float       runFloat(CppiaCtx *ctx) { return 0.0; }
    virtual ::String    runString(CppiaCtx *ctx)
    {
@@ -248,6 +248,11 @@ struct CppiaExpr : public CppiaOwned<CppiaExpr>
    virtual void genCode(CppiaCompiler *compiler,const JitVal &inDest=JitVal(),ExprType type=etNull);
    // TODO - array of JumpIds
    virtual JumpId genCompare(CppiaCompiler *compiler,bool inReverse, LabelId inLabel=0);
+   // This as inType where it is, for an operator to read in place: a constant,
+   //  or an Int or Float local or field of this, which takes no code to find.
+   //  With inAcrossCode, read after other code runs, only a constant or a local,
+   //  which only a write of that local changes. Not valid for anything else
+   virtual JitVal genOperand(CppiaCompiler *compiler, ExprType inType, bool inAcrossCode) { return JitVal(); }
    #endif
 };
 
@@ -327,6 +332,77 @@ struct ScriptCallable : public CppiaDynamicExpr
 
    std::vector<CppiaStackVar *> captureVars;
    int                          captureSize;
+   // Where each captured variable is, set at link from captureVars, which a
+   //  closure copies by: made, from fromStackPos in the frame making it to
+   //  capturePos in itself, and run, from there to stackPos in its frame
+   struct CaptureCopy
+   {
+      int stackPos;
+      int capturePos;
+      int fromStackPos;
+      int size;
+   };
+   std::vector<CaptureCopy>     captureCopies;
+   #ifdef CPPIA_JIT
+   // The copies a call makes, for jitted code calling a closure of this function
+   //  to make in line: the moves of a word that each capture takes, then the
+   //  moves of the 4 bytes some captures have past their last word, each of the
+   //  two parts ended by a move with a stackPos of -1. jitCaptureMoveList is the
+   //  first move, which jitted code reads
+   struct JitCaptureMove
+   {
+      int stackPos;
+      int capturePos;
+   };
+   std::vector<JitCaptureMove>  jitCaptureMoves;
+   const JitCaptureMove         *jitCaptureMoveList;
+   // The function's own Int and Float locals, which the jit can keep in
+   //  registers: no argument, and none a closure shares
+   struct JitLocal
+   {
+      int stackPos;
+      ExprType type;
+   };
+   std::vector<JitLocal>        jitLocals;
+   void genPass(CppiaCompiler *compiler, bool inMeasure);
+   // The function's code, or with inEntry, the function as that run entry
+   CppiaFunc generate(const JitRunEntryPlan *inEntry);
+
+   // The compiled entries of typed calls from host code, for each kinds code
+   //  those calls have used, made from the compiled code on first use. One with
+   //  no entry is a call whose result typedCall converts. Read without a lock,
+   //  and added to under the compile lock
+   struct RunEntry
+   {
+      int kinds;
+      hx::ScriptClosureRunEntry entry;
+      RunEntry *next;
+   };
+   std::atomic<RunEntry *>      runEntries;
+   // No function has entries for more kinds codes than this, which only host
+   //  code calling one function value with arguments of many types reaches
+   enum { maxRunEntries = 8 };
+   // The entry for inKinds, or null: for a function the JIT has compiled, whose
+   //  typedCallMatch is the call's
+   inline hx::ScriptClosureRunEntry getRunEntry(int inKinds)
+   {
+      int count = 0;
+      for(RunEntry *e = runEntries.load(std::memory_order_acquire); e; e=e->next, count++)
+         if (e->kinds==inKinds)
+            return e->entry;
+      return count<maxRunEntries ? makeRunEntry(inKinds) : 0;
+   }
+   hx::ScriptClosureRunEntry makeRunEntry(int inKinds);
+   #endif
+
+   // What jitted code calling a closure of this function compares, interned by
+   //  internCallSignature: the arguments' types, and those with the return type.
+   //  0 for a function a closure cannot be made of
+   int callSigArgs;
+   int callSigFull;
+   // What a typed call from host code compares, hx::TypedCallSignature's match code
+   //  for a call of exactly these arguments; -1 for one no such call can match
+   int typedCallMatch;
 
 
    ScriptCallable(CppiaStream &stream);
@@ -406,11 +482,54 @@ struct ScriptCallable : public CppiaDynamicExpr
 
 
 CppiaExpr *createCppiaExpr(CppiaStream &inStream);
+// Gives each of the module's closure calls the result type its __cppia_call_types
+//  resource has for it, before linking. Without the resource, or with one this
+//  runtime cannot read or whose count is not the module's calls', none changes
+void applyCallTypes(CppiaModule &inModule);
+// Gives each call through a local that always holds a closure of one function
+//  literal that function, once the module is linked and every write is known
+void resolveLocalCalls(CppiaModule &inModule);
 CppiaExpr *createStaticAccess(CppiaExpr *inSrc, ExprType inType, void *inPtr);
 CppiaExpr *createStaticAccess(CppiaExpr *inSrc, FieldStorage inType, void *inPtr);
 hx::Object * CPPIA_CALL createClosure(CppiaCtx *ctx, ScriptCallable *inFunction);
 hx::Object *createMemberClosure(hx::Object *, ScriptCallable *inFunction);
 ScriptCallable *getClosureFunction(hx::Object *inObj);
+// The function inFunction runs when it is a script closure, bound method or not, or 0
+//  for any other object
+ScriptCallable *scriptClosureTarget(hx::Object *inFunction);
+// Runs a script closure, which scriptClosureTarget gave a function for, in the frame
+//  at ctx->frame: a slot for this, then its first inArgCount arguments as the function's
+//  own types, with ctx->pointer past them. The result is left at ctx->frame as the
+//  function's return type. An exception from compiled code is thrown, or with !inThrow
+//  left in ctx->exception
+void runScriptClosure(CppiaCtx *ctx, hx::Object *inClosure, int inArgCount, bool inThrow);
+// The result runScriptClosure left, boxed as a call through __run returns it
+hx::Object *boxScriptClosureResult(CppiaCtx *ctx, ScriptCallable *inFunction);
+// A number for a call signature, the same for the same text and never 0
+int internCallSignature(const std::string &inSignature);
+// The letter a call signature ends with for a function returning inType
+char callReturnCode(ExprType inType);
+#ifdef CPPIA_JIT
+// Emits a call of the script closure in inClosure, a temporary, as a call of its
+//  compiled code, when its function's signature is inSignature, compared with its
+//  full signature when inReturns and its arguments' otherwise, its code is compiled
+//  and its frame, at inFramePos in this one and already in ctx->frame, fits the
+//  stack. Its this and captured variables go into that frame first. Each jump to
+//  where the call must go the general way instead is added to outGeneral
+//  With inBoxResult the call wants an object: a function taking the arguments and
+//  giving a result of any type goes, and its result is boxed in the frame, as __run
+//  boxes it. A Void function's call still goes the general way
+void genScriptClosureCall(CppiaCompiler *compiler, const JitVal &inClosure, int inFramePos,
+                          int inSignature, bool inReturns, std::vector<JumpId> &outGeneral,
+                          bool inBoxResult=false);
+// The same for a closure the call knows is one of inFunction, whose signature
+//  is the call's: none of the checks of what it is, its captured variables copied
+//  by moves known now, and its compiled code called as it is. Only a frame the
+//  stack has no room for goes the general way
+void genKnownClosureCall(CppiaCompiler *compiler, const JitVal &inClosure, int inFramePos,
+                         ScriptCallable *inFunction, std::vector<JumpId> &outGeneral,
+                         bool inBoxResult);
+#endif
 CppiaClassInfo *getScriptClassInfo(hx::Object *inClass);
 hx::Object *createEnumClosure(struct CppiaEnumConstructor &inContructor);
 
@@ -466,7 +585,23 @@ public:
    std::vector< std::string >      linkMisses;
 
    ScriptCallable                  *main;
+   // Every function the module links. Classes compile their own functions, but
+   //  a local function, written inside a function or an initializer, belongs
+   //  to no class, so the JIT finds it only here
+   std::vector< ScriptCallable * > functions;
    std::vector< hx::Resource >     resources;
+   // Each CALL, a call through a function value, in the order the module was read,
+   //  which is the order it was written, until applyCallTypes gives them the result
+   //  types of the module's __cppia_call_types resource
+   std::vector< CppiaExpr * >      closureCalls;
+   // Each call through a local, with where the function it always calls goes,
+   //  for resolveLocalCalls once every write of every local is known
+   struct LocalCall
+   {
+      CppiaStackVar *var;
+      ScriptCallable **target;
+   };
+   std::vector< LocalCall >        localCalls;
 
    // The module's CppiaObject: what keeps it alive once released
    hx::Object                      *owner;
@@ -560,6 +695,8 @@ struct CppiaStackVar : public CppiaOwned<CppiaStackVar>
    int      nameId;
    int      id;
    bool     capture;
+   // A closure in its function uses it, or it is a closure's copy of one
+   bool     closureCaptured;
    int      typeId;
    int      stackPos;
    int      fromStackPos;
@@ -571,6 +708,13 @@ struct CppiaStackVar : public CppiaOwned<CppiaStackVar>
 
    int      defaultStackPos;
    ExprType argType;
+
+   // The function literal a declaration gives it as its value, and how many
+   //  times the module writes it: the declaration, each assignment and each
+   //  increment. A closure's copy of a variable has the variable it copies
+   ScriptCallable *literal;
+   int      writes;
+   CppiaStackVar *captured;
 
    CppiaStackVar();
    CppiaStackVar(CppiaStackVar *inVar,int &ioSize, int &ioCaptureSize);
@@ -694,16 +838,26 @@ public:
    ScriptNamedFunction *functions;
    HaxeNativeClass *haxeSuper;
    int mDataOffset;
+   // The typed entries of the class's methods, from HX_SCRIPTABLE_REGISTER_CLASS
+   ScriptMethodEntry *methodEntries;
 
    HaxeNativeClass(const std::string &inName, int inDataOffset, ScriptNamedFunction *inFunctions, hx::ScriptableClassFactory inFactory, ScriptNamedFunction inConstruct);
 
    void addVtableEntries( std::vector<std::string> &outVtable);
    void dump();
    ScriptNamedFunction findFunction(const std::string &inName);
+   // The typed entries of the method findFunction finds for inName, if it has
+   //  them and they take and give what inSignature says
+   const ScriptMethodEntry *findMethodEntry(const std::string &inName, const char *inSignature);
    ScriptNamedFunction findStaticFunction(String inName);
 
    static HaxeNativeClass *findClass(const std::string &inName);
    static HaxeNativeClass *hxObject();
+   // The typed entry of a function of a host class that has no script functions
+   static ScriptNamedFunction findScriptCall(hx::Class inClass, const String &inName, bool inStatic);
+   // Notes a call to a host function that a script makes by name, and lists them
+   static void callByName(const String &inClass, const String &inName);
+   static std::vector<std::string> callsByName();
    static void link();
    static const std::string &hostFingerprint();
 #ifndef NATIVE_CLASS_OVERRIDES_MARKED

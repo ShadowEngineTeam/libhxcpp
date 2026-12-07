@@ -234,6 +234,10 @@ void CppiaModule::compile()
 
    if (main)
       main->compile();
+
+   // Those compiled above are skipped
+   for(size_t i=0;i<functions.size();i++)
+      functions[i]->compile();
 }
 
 void CppiaModule::markLazy()
@@ -243,6 +247,9 @@ void CppiaModule::markLazy()
 
    if (main)
       main->lazy = true;
+
+   for(size_t i=0;i<functions.size();i++)
+      functions[i]->lazy = true;
 }
 #endif
 
@@ -929,8 +936,10 @@ CppiaLoadedModule LoadCppia(const unsigned char *inData, int inDataLength)
    if (!error.raw_ptr())
       try
       {
+         applyCallTypes(cppia);
          DBGLOG("Link...\n");
          cppia.link();
+         resolveLocalCalls(cppia);
       }
       catch(const char *errorString)
       {
@@ -1594,6 +1603,16 @@ Array<Dynamic> __scriptable_cppia_retained()
 String __scriptable_host_fingerprint()
 {
    return String::create(hx::HaxeNativeClass::hostFingerprint().c_str());
+}
+
+Array<String> __scriptable_cppia_calls_by_name()
+{
+   // Copied out under the lock, and turned into Haxe values after it
+   std::vector<std::string> calls = hx::HaxeNativeClass::callsByName();
+   Array<String> result = Array_obj<String>::__new(0,(int)calls.size());
+   for(size_t i=0;i<calls.size();i++)
+      result->push( String::create(calls[i].c_str()) );
+   return result;
 }
 
 bool __scriptable_cppia_jit_active()

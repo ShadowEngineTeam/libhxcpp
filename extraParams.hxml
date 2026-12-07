@@ -1,2 +1,3 @@
 --macro hxcpp.Version.define()
 --macro hxcpp.IncrementalGcConfig.configure()
+--macro haxe.macro.Compiler.define("libhxcpp_typed_calls","1")

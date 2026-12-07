@@ -756,7 +756,14 @@ class Setup
             extra += "-arm64";
         else if (in64)
             extra += "64";
-         Sys.putEnv("msvc_host_arch", ioDefines.exists("windows_arm_host") ? "x86" : "x64" );
+         if (ioDefines.exists("HXCPP_WINXP_COMPAT"))
+            Sys.putEnv("HXCPP_WINXP_COMPAT","1");
+         // The hosts of the compilers to use for arm64, best first: the ARM64
+         //  scripts take the first that is installed. On an ARM64 machine the
+         //  x86-hosted compiler runs emulated in 32 bits, and can run out of
+         //  memory on a precompiled header
+         var hostArch = ioDefines.exists("windows_arm_host") ? (inArm64 ? "arm64 x64 x86" : "x86") : "x64";
+         Sys.putEnv("msvc_host_arch", hostArch);
 
          var vc_setup_proc = new Process("cmd.exe", ["/C", BuildTool.HXCPP + "\\toolchain\\msvc" + extra + "-setup.bat" ]);
          var vars_found = false;

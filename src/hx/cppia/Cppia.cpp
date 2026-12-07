@@ -98,6 +98,8 @@ CppiaStackVar *StackLayout::findVar(int inId)
    if (!var)
       return 0;
 
+   // The closure copies it from the frame that makes it, so the jit keeps it there
+   var->closureCaptured = true;
    CppiaStackVar *closureVar = new CppiaStackVar(var,size,captureSize);
    varMap[inId] = closureVar;
    captureVars.push_back(closureVar);
@@ -118,6 +120,84 @@ JumpId CppiaExpr::genCompare(CppiaCompiler *compiler,bool inReverse,LabelId inLa
    // inReverse = false -> jump if not 0
    // inReverse = true  -> jump if zero
    return compiler->compare(inReverse ? cmpI_EQUAL : cmpI_NOT_EQUAL, sJitTemp0, (int)0, inLabel);
+}
+
+
+// Jitted operators on Dynamics read the number an Int or a Float box holds in line,
+//  and leave anything else to the runtime's Dynamic operators, as before
+
+static bool isIntOrObject(ExprType t) { return t==etInt || t==etObject; }
+
+// How a jitted + or compare of Dynamics takes an operand: as the Int, or with
+//  inFloats the Float, it has, which boxes as an Int or a Float box does, or else
+//  as a Dynamic whose box it looks at. A Bool is a Dynamic: it boxes as a Bool
+static ExprType dynamicOperandType(CppiaExpr *inExpr, bool inFloats)
+{
+   ExprType t = inExpr->getType();
+   if (t==etInt && !inExpr->isBoolInt())
+      return etInt;
+   if (t==etFloat && inFloats)
+      return etFloat;
+   return etObject;
+}
+
+// Moves the Int an operand gives to inDest: its value when it is an Int, or the
+//  value of the Int box a Dynamic holds. A Dynamic holding null jumps to one of
+//  ioNull, and holding anything else to one of ioOther. A Dynamic goes through
+//  sJitTemp0
+static void genIntOperand(CppiaCompiler *compiler, const JitVal &inValue, ExprType inType,
+                          const JitVal &inDest, std::vector<JumpId> &ioNull, std::vector<JumpId> &ioOther)
+{
+   if (inType==etInt)
+   {
+      compiler->move(inDest.as(jtInt), inValue.as(jtInt));
+      return;
+   }
+   compiler->move(sJitTemp0.as(jtPointer), inValue.as(jtPointer));
+   ioNull.push_back( compiler->compare(cmpP_ZERO, sJitTemp0.as(jtPointer), (void *)0) );
+   ioOther.push_back( compiler->compare(cmpP_NOT_EQUAL, sJitTemp0.star(jtPointer), JitVal(gIntBoxVTable)) );
+   compiler->move(inDest.as(jtInt), sJitTemp0.star(jtInt, gIntBoxValueOffset));
+}
+
+// Moves the Float an operand gives to inDest: its value as a Float when it is an
+//  Int or a Float, or the value of the Int or Float box a Dynamic holds. A Dynamic
+//  holding anything else, or null, jumps to one of ioOther. A Dynamic goes through
+//  sJitTemp0 and sJitTemp1
+static void genFloatOperand(CppiaCompiler *compiler, const JitVal &inValue, ExprType inType,
+                            const JitVal &inDest, std::vector<JumpId> &ioOther)
+{
+   if (inType!=etObject)
+   {
+      compiler->convert(inValue, inType, inDest, etFloat);
+      return;
+   }
+   compiler->move(sJitTemp0.as(jtPointer), inValue.as(jtPointer));
+   ioOther.push_back( compiler->compare(cmpP_ZERO, sJitTemp0.as(jtPointer), (void *)0) );
+   compiler->move(sJitTemp1.as(jtPointer), sJitTemp0.star(jtPointer));
+   JumpId notInt = compiler->compare(cmpP_NOT_EQUAL, sJitTemp1.as(jtPointer), JitVal(gIntBoxVTable));
+   compiler->convert(sJitTemp0.star(jtInt, gIntBoxValueOffset), etInt, inDest, etFloat);
+   JumpId done = compiler->jump();
+   compiler->comeFrom(notInt);
+   ioOther.push_back( compiler->compare(cmpP_NOT_EQUAL, sJitTemp1.as(jtPointer), JitVal(gFloatBoxVTable)) );
+   compiler->move(inDest.as(jtFloat), sJitTemp0.star(jtFloat, gFloatBoxValueOffset));
+   compiler->comeFrom(done);
+}
+
+// The Dynamic an operand left at inValue as inType gives, which is the value
+//  itself for a Dynamic, or the Int or Float boxed into inTemp
+static JitVal genBoxedOperand(CppiaCompiler *compiler, const JitVal &inValue, ExprType inType, const JitVal &inTemp)
+{
+   if (inType==etObject)
+      return inValue;
+   compiler->convert(inValue, inType, inTemp, etObject);
+   return inTemp;
+}
+
+static void jumpsHere(CppiaCompiler *compiler, std::vector<JumpId> &inJumps)
+{
+   for(int i=0;i<inJumps.size();i++)
+      compiler->comeFrom(inJumps[i]);
+   inJumps.clear();
 }
 
 #endif
@@ -1168,6 +1248,9 @@ struct CallDynamicFunction : public CppiaExprWithValue
 
 };
 
+// The local inExpr reads, when it is a VarRef, or null. Defined after VarRef
+CppiaStackVar *readLocal(CppiaExpr *inExpr, CppiaModule &inModule);
+
 struct SetExpr : public CppiaExpr
 {
    CppiaExpr *lvalue;
@@ -1184,6 +1267,8 @@ struct SetExpr : public CppiaExpr
    const char *getName() HXCPP_OVERRIDE { return "SetExpr"; }
    CppiaExpr *link(CppiaModule &inModule) HXCPP_OVERRIDE
    {
+      if (CppiaStackVar *local = readLocal(lvalue, inModule))
+         local->writes++;
       lvalue = lvalue->link(inModule);
       value = value->link(inModule);
       CppiaExpr *result = lvalue->makeSetter(op,value);
@@ -1443,10 +1528,41 @@ struct CastExpr : public CppiaDynamicExpr
       if (checked)
       {
          value->genCode(compiler, sJitTemp0.as(jtPointer), etObject);
+         // An Int box passes a cast to Int, and an Int or a Float box one to Float,
+         //  as isClassOf says, and gives its value in line. Anything else, null
+         //  included, takes safeBasicCast
+         std::vector<JumpId> done;
+         JumpId isNull = 0;
+         JumpId notNumber = 0;
+         bool inLine = (op==castInt || op==castFloat) && (destType==etInt || destType==etFloat || destType==etObject);
+         if (inLine)
+         {
+            isNull = compiler->compare(cmpP_ZERO, sJitTemp0.as(jtPointer), (void *)0);
+            compiler->move(sJitTemp1.as(jtPointer), sJitTemp0.star(jtPointer));
+            JumpId notInt = compiler->compare(cmpP_NOT_EQUAL, sJitTemp1.as(jtPointer), JitVal(gIntBoxVTable));
+            if (destType==etObject)
+               compiler->move(inDest.as(jtPointer), sJitTemp0.as(jtPointer));
+            else
+               compiler->convert(sJitTemp0.star(jtInt, gIntBoxValueOffset), etInt, inDest, destType);
+            done.push_back( compiler->jump() );
+            compiler->comeFrom(notInt);
+            if (op==castFloat)
+            {
+               notNumber = compiler->compare(cmpP_NOT_EQUAL, sJitTemp1.as(jtPointer), JitVal(gFloatBoxVTable));
+               if (destType==etObject)
+                  compiler->move(inDest.as(jtPointer), sJitTemp0.as(jtPointer));
+               else
+                  compiler->convert(sJitTemp0.star(jtFloat, gFloatBoxValueOffset), etFloat, inDest, destType);
+               done.push_back( compiler->jump() );
+               compiler->comeFrom(notNumber);
+            }
+            compiler->comeFrom(isNull);
+         }
          compiler->callNative( (void *)safeBasicCast, sJitTemp0, (void *)this );
          compiler->checkException();
          if (destType!=etNull && destType!=etVoid)
             compiler->convertReturnReg(etObject, inDest, destType);
+         jumpsHere(compiler, done);
          return;
       }
 
@@ -1896,6 +2012,17 @@ struct CallHaxe : public CppiaExpr
    bool   isSuper;
    // The class the script found the function on, to name it if it cannot link
    String className;
+   // For a call on a script class that extends the host class: that class, and
+   //  the method's slot in its script vtable, where a script override would be
+   CppiaClassInfo *receiverClass;
+   int    hostSlot;
+   // The method's typed entries, which jitted code calls with the object and the
+   //  arguments in registers: one calling it virtually, as the stub does, and one
+   //  calling the host class's own, as the super stub does
+   void   *virtualEntry;
+   void   *superEntry;
+   // A static function's typed entry, which takes the arguments in registers
+   void   *staticEntry;
 
    CallHaxe(CppiaExpr *inSrc,ScriptNamedFunction inFunction, CppiaExpr *inThis, Expressions &ioArgs, bool inIsStatic=false, bool inIsSuper = false, String inClassName = String() )
        : CppiaExpr(inSrc)
@@ -1906,7 +2033,68 @@ struct CallHaxe : public CppiaExpr
       isStatic = inIsStatic;
       isSuper = inIsSuper;
       className = inClassName;
+      receiverClass = 0;
+      hostSlot = -1;
+      virtualEntry = 0;
+      superEntry = 0;
+      staticEntry = 0;
+      // Set before link: an expression linking this call can ask its type
+      // first, and a call with the wrong argument count links no further
+      returnType = etObject;
+      if (function.signature)
+         switch(function.signature[0])
+         {
+            case sigBool:
+            case sigInt:
+               returnType = etInt; break;
+            case sigFloat: returnType = etFloat; break;
+            case sigString: returnType = etString; break;
+            case sigVoid: returnType = etVoid; break;
+            default: ;
+         }
    }
+
+   // The typed entry of the static function inFunction, its Dynamic wrapper
+   void setStaticEntry(hx::Object *inFunction)
+   {
+      #ifdef HX_SCRIPT_STATIC_STUBS
+      void *entry = 0;
+      const char *signature = 0;
+      if (isStatic && inFunction && function.signature && FindScriptStaticEntry(inFunction, entry, signature) &&
+            !strcmp(signature, function.signature))
+         staticEntry = entry;
+      #endif
+   }
+
+   // The typed entries of the method, found on the host class inHostClass
+   void setEntries(HaxeNativeClass *inHostClass)
+   {
+      if (!inHostClass || isStatic || !function.name || !function.signature)
+         return;
+      const ScriptMethodEntry *entry = inHostClass->findMethodEntry(function.name, function.signature);
+      if (entry)
+      {
+         virtualEntry = entry->virtualEntry;
+         superEntry = entry->superEntry;
+      }
+   }
+
+   // A call of a host method on a script class whose host class is inHostClass
+   void setReceiver(CppiaClassInfo *inClass, HaxeNativeClass *inHostClass)
+   {
+      if (!inClass || !inHostClass || isStatic || isSuper || !function.superExecute || !function.name)
+         return;
+      std::vector<std::string> table;
+      inHostClass->addVtableEntries(table);
+      for(int i=0;i<table.size();i++)
+         if (table[i]==function.name)
+         {
+            receiverClass = inClass;
+            hostSlot = i;
+            return;
+         }
+   }
+
    ExprType getType() HXCPP_OVERRIDE { return returnType; }
    CppiaExpr *link(CppiaModule &inModule) HXCPP_OVERRIDE
    {
@@ -1940,17 +2128,6 @@ struct CallHaxe : public CppiaExpr
             default:
                throw "Bad haxe signature";
          }
-      }
-      switch(function.signature[0])
-      {
-         case sigBool:
-         case sigInt:
-            returnType = etInt; break;
-         case sigFloat: returnType = etFloat; break;
-         case sigString: returnType = etString; break;
-         case sigObject: returnType = etObject; break;
-         case sigVoid: returnType = etVoid; break;
-         default: ;
       }
 
       if (thisExpr)
@@ -2058,12 +2235,134 @@ struct CallHaxe : public CppiaExpr
       CATCH_NATIVE
    }
 
+   // Calls a typed entry with this and the arguments, which are in the frame at
+   //  framePos, in the registers their kinds take: this already in sJitTemp0 with
+   //  inThisInReg. With inResultInFrame it leaves the result in the frame there,
+   //  where a stub leaves one, and otherwise in the register the entry returns it in
+   void genEntryCall(CppiaCompiler *compiler, void *inEntry, int framePos, bool inWithThis=true, bool inThisInReg=false, bool inResultInFrame=true)
+   {
+      const char *sig = function.signature;
+      int ints = 0;
+      int floats = 0;
+      int pos = framePos;
+      int argTypes = 0;
+      // A static's entry takes no object, and its frame's slot for this is empty
+      int index = 1;
+      if (inWithThis)
+      {
+         argTypes |= SLJIT_ARG_VALUE(SLJIT_ARG_TYPE_P, index++);
+         if (inThisInReg)
+            ints++;
+         else
+            compiler->move(JitReg(SLJIT_R(ints++),jtPointer), JitFramePos(pos).as(jtPointer));
+      }
+      pos += sizeof(hx::Object *);
+      for(int a=1; sig[a]; a++)
+      {
+         switch(sig[a])
+         {
+            case sigInt:
+            case sigBool:
+               compiler->move(JitReg(SLJIT_R(ints++),jtInt), JitFramePos(pos).as(jtInt));
+               argTypes |= SLJIT_ARG_VALUE(SLJIT_ARG_TYPE_32, index++);
+               pos += sizeof(int);
+               break;
+            case sigFloat:
+               compiler->move(JitReg(SLJIT_FR(floats++),jtFloat), JitFramePos(pos).as(jtFloat));
+               argTypes |= SLJIT_ARG_VALUE(SLJIT_ARG_TYPE_F64, index++);
+               pos += sizeof(double);
+               break;
+            default:
+               compiler->move(JitReg(SLJIT_R(ints++),jtPointer), JitFramePos(pos).as(jtPointer));
+               argTypes |= SLJIT_ARG_VALUE(SLJIT_ARG_TYPE_P, index++);
+               pos += sizeof(hx::Object *);
+         }
+      }
+      switch(sig[0])
+      {
+         case sigInt: case sigBool: argTypes |= SLJIT_ARG_RETURN(SLJIT_ARG_TYPE_32); break;
+         case sigFloat: argTypes |= SLJIT_ARG_RETURN(SLJIT_ARG_TYPE_F64); break;
+         case sigObject: argTypes |= SLJIT_ARG_RETURN(SLJIT_ARG_TYPE_P); break;
+         default: argTypes |= SLJIT_ARG_RETURN(SLJIT_ARG_TYPE_RET_VOID);
+      }
+      compiler->callNativeArgs(inEntry, argTypes, ints, floats);
+      if (!inResultInFrame)
+         return;
+      switch(sig[0])
+      {
+         case sigInt: case sigBool: compiler->move(JitFramePos(framePos).as(jtInt), sJitReturnReg.as(jtInt)); break;
+         case sigFloat: compiler->move(JitFramePos(framePos).as(jtFloat), sJitTempF0); break;
+         case sigObject: compiler->move(JitFramePos(framePos).as(jtPointer), sJitReturnReg.as(jtPointer)); break;
+         default: ;
+      }
+   }
+
+   // The result an entry left in its return register, converted as
+   //  genFunctionResult converts one a stub left in the frame
+   void genEntryResult(CppiaCompiler *compiler, const JitVal &inDest, ExprType destType)
+   {
+      compiler->checkException();
+      if (destType==etVoid || destType==etNull)
+         return;
+      switch(function.signature[0])
+      {
+         case sigInt: case sigBool:
+            compiler->convert(sJitReturnReg.as(jtInt), etInt, inDest, destType, isBoolInt());
+            break;
+         case sigFloat:
+            compiler->convert(sJitTempF0, etFloat, inDest, destType);
+            break;
+         case sigObject:
+            compiler->convert(sJitReturnReg.as(jtPointer), etObject, inDest, destType);
+            break;
+         default: ;
+      }
+   }
+
+   // Whether a typed entry can take this call: no String, and at most three
+   //  arguments, or four for a static, whose entry takes no object
+   bool entryTakes() const
+   {
+      const char *sig = function.signature;
+      if (!sig || strlen(sig)>(isStatic ? 5 : 4))
+         return false;
+      for(const char *s=sig; *s; s++)
+         if (*s==sigString)
+            return false;
+      return true;
+   }
+
    void genCode(CppiaCompiler *compiler, const JitVal &inDest,ExprType destType) HXCPP_OVERRIDE
    {
       int framePos = compiler->getCurrentFrameSize();
 
+      void *func = (void *) ( isSuper ? function.superExecute : function.execute);
+      // The typed entry for the call as written: the host's own for a super call
+      bool entries = entryTakes();
+      void *entry = !entries ? 0 : isStatic ? staticEntry : isSuper ? superEntry : virtualEntry;
+
+      // The script class's objects are host objects of one C++ class, whose method
+      //  checks the script vtable for an override before it runs the host's. An
+      //  object of that class whose script classes do not override the method has
+      //  the host's called directly, as a super call calls it
+      void *hostVTable = receiverClass && hostSlot>=0 ? receiverClass->getHaxeBaseVTable() : 0;
+
+      // Where every way the call can go is a typed entry, no stub reads the frame:
+      //  the context's frame stays as it is, the result stays in the register the
+      //  entry gives it in, and with no arguments to evaluate first, this goes
+      //  straight into the register the entry takes it in
+      bool onlyEntries = entry && (!hostVTable || superEntry);
+      bool thisInReg = onlyEntries && !isStatic && args.size()==0;
+
       // Push this ...
-      if (thisExpr)
+      if (thisInReg)
+      {
+         if (thisExpr)
+            thisExpr->genCode(compiler, sJitTemp0.as(jtPointer), etObject);
+         else
+            compiler->move(sJitTemp0.as(jtPointer), sJitThis);
+      }
+      else if (thisExpr)
          thisExpr->genCode(compiler, JitFramePos(framePos), etObject);
       else if (isStatic)
          compiler->move(JitFramePos(framePos), (void *)0);
@@ -2097,13 +2396,42 @@ struct CallHaxe : public CppiaExpr
       }
 
       compiler->restoreFrameSize(framePos);
-      // Store new frame in context ...
-      compiler->add( sJitCtxFrame, sJitFrame.as(jtPointer), JitVal(framePos) );
+      // Store new frame in context, for a stub
+      if (!onlyEntries)
+         compiler->add( sJitCtxFrame, sJitFrame.as(jtPointer), JitVal(framePos) );
 
-      void *func = (void *) ( isSuper ? function.superExecute : function.execute);
-      compiler->callNative( (void *)tryCallHaxe, JitVal(func), sJitCtx );
+      if (hostVTable)
+      {
+         // this stays in sJitTemp0 on each way below
+         if (!thisInReg)
+            compiler->move(sJitTemp0.as(jtPointer), JitFramePos(framePos).as(jtPointer));
+         JumpId isNull = compiler->compare(cmpP_EQUAL, sJitTemp0.as(jtPointer), (void *)0);
+         JumpId otherClass = compiler->compare(cmpP_NOT_EQUAL, sJitTemp0.star(jtPointer, 0), hostVTable);
+         compiler->move(sJitTemp1.as(jtPointer), sJitTemp0.star(jtPointer, receiverClass->getScriptVTableOffset()));
+         JumpId overridden = compiler->compare(cmpP_NOT_EQUAL, sJitTemp1.star(jtPointer, hostSlot*(int)sizeof(void *)), (void *)0);
+         if (entries && superEntry)
+            genEntryCall(compiler, superEntry, framePos, true, true, !onlyEntries);
+         else
+            compiler->callNative( (void *)tryCallHaxe, JitVal((void *)function.superExecute), sJitCtx );
+         JumpId called = compiler->jump();
+         compiler->comeFrom(isNull);
+         compiler->comeFrom(otherClass);
+         compiler->comeFrom(overridden);
+         if (entry)
+            genEntryCall(compiler, entry, framePos, true, true, !onlyEntries);
+         else
+            compiler->callNative( (void *)tryCallHaxe, JitVal(func), sJitCtx );
+         compiler->comeFrom(called);
+      }
+      else if (entry)
+         genEntryCall(compiler, entry, framePos, !isStatic, thisInReg, !onlyEntries);
+      else
+         compiler->callNative( (void *)tryCallHaxe, JitVal(func), sJitCtx );
 
-      genFunctionResult(compiler, inDest, destType, returnType, isBoolInt());
+      if (onlyEntries)
+         genEntryResult(compiler, inDest, destType);
+      else
+         genFunctionResult(compiler, inDest, destType, returnType, isBoolInt());
    }
 
    #endif
@@ -2148,10 +2476,18 @@ struct CallStatic : public CppiaExpr
          // A host interface has a class but no script glue, and only a
          //  malformed file calls a static on one
          ScriptNamedFunction func = type->haxeBase ? type->haxeBase->findStaticFunction(field) : ScriptNamedFunction();
+         if (!func.signature)
+            func = HaxeNativeClass::findScriptCall(type->haxeClass, field, true);
          if (func.signature)
          {
             //CPPIALOG(" found function %s\n", func.signature );
-            replace = new CallHaxe( this, func, 0, args, true, false, type->name );
+            CallHaxe *call = new CallHaxe( this, func, 0, args, true, false, type->name );
+            #ifdef HX_SCRIPT_STATIC_STUBS
+            // The wrapper registers the function's typed entry as it is asked for
+            Dynamic wrapper = type->haxeClass.mPtr->__Field( field, HX_PROP_NEVER );
+            call->setStaticEntry(wrapper.mPtr);
+            #endif
+            replace = call;
          }
          else
          {
@@ -2159,8 +2495,23 @@ struct CallStatic : public CppiaExpr
             //CPPIALOG("INFO %s -> %p\n", field.out_str(),  info);
             // TODO - create proper glue for static functions
             Dynamic func = type->haxeClass.mPtr->__Field( field, HX_PROP_NEVER );
+            #ifdef HX_SCRIPT_STATIC_STUBS
+            // A function the host gives no binding for, such as one of an abstract's
+            //  implementation class, is called through the typed entry its wrapper
+            //  registered, as a binding is, when there is one for these arguments
+            StackExecute execute = 0;
+            const char *signature = 0;
+            if (func.mPtr && FindScriptStaticStub(func.mPtr, execute, signature) && (int)strlen(signature)-1==(int)args.size())
+            {
+               CallHaxe *call = new CallHaxe( this, ScriptNamedFunction(0, execute, signature, true), 0, args, true, false, type->name );
+               call->setStaticEntry(func.mPtr);
+               replace = call;
+            }
+            else
+            #endif
             if (func.mPtr)
             {
+               HaxeNativeClass::callByName(type->name, field);
                replace = new CallDynamicFunction(inModule, this, func, args );
             }
          }
@@ -3401,20 +3752,82 @@ struct GetFieldByName : public CppiaDynamicExpr
 
 
 
+// How a call has an argument, so it can pass it to a script closure that takes that
+//  type without boxing it. A Bool goes as an Int but boxes as a Bool
+enum CallArgKind { cakObject, cakInt, cakBool, cakFloat, cakString };
+
+static inline ExprType callArgType(unsigned char inKind)
+{
+   switch(inKind)
+   {
+      case cakInt:
+      case cakBool: return etInt;
+      case cakFloat: return etFloat;
+      case cakString: return etString;
+      default: return etObject;
+   }
+}
+
+// The bytes an argument of the kind takes in a frame
+static inline int callArgSize(unsigned char inKind)
+{
+   switch(inKind)
+   {
+      case cakInt:
+      case cakBool: return sizeof(int);
+      case cakFloat: return sizeof(Float);
+      case cakString: return sizeof(String);
+      default: return sizeof(hx::Object *);
+   }
+}
+
+// Puts back ctx's pointer and frame as they were when it was made. Unlike AutoStack,
+//  it starts no frame, so the arguments still run in the caller's
+struct RestoreStack
+{
+   CppiaCtx *ctx;
+   unsigned char *pointer;
+   unsigned char *frame;
+
+   RestoreStack(CppiaCtx *inCtx) : ctx(inCtx), pointer(inCtx->pointer), frame(inCtx->frame) { }
+   ~RestoreStack()
+   {
+      ctx->pointer = pointer;
+      ctx->frame = frame;
+   }
+};
+
 struct Call : public CppiaDynamicExpr
 {
    Expressions args;
    CppiaExpr   *func;
+   // Each argument's CallArgKind
+   std::vector<unsigned char> argKinds;
+   // The arguments' types as a script function's signature has them
+   std::string argSignature;
+   // The type id the module's __cppia_call_types gives the result, or -1. Haxe writes a
+   //  CALL with no result type, so without one the result is a Dynamic
+   int resultTypeId;
+   // What the result is to the expressions around the call: etObject, or with a type,
+   //  etInt (a Bool too), etFloat or etString
+   ExprType resultType;
+   bool resultBool;
+   // The function of every closure the call can be given, when it calls through a
+   //  local declared with a function literal that nothing writes again: the
+   //  literal's. Set by resolveLocalCalls once the module is linked
+   ScriptCallable *knownTarget;
 
-   Call(CppiaStream &stream)
+   Call(CppiaStream &stream) : resultTypeId(-1), resultType(etObject), resultBool(false), knownTarget(0)
    {
+      // Counted before the expressions inside it, as the CALLs were written
+      stream.module->closureCalls.push_back(this);
       int argCount = stream.getInt();
       func = createCppiaExpr(stream);
       ReadExpressions(args,stream,argCount);
    }
 
    Call( CppiaExpr *inSrc, int inNameId, CppiaExpr *inObject, Expressions &inArgs ) :
-        CppiaDynamicExpr(inSrc)
+        CppiaDynamicExpr(inSrc), resultTypeId(-1), resultType(etObject), resultBool(false), knownTarget(0)
    {
       std::swap(args, inArgs);
 
@@ -3423,19 +3836,127 @@ struct Call : public CppiaDynamicExpr
 
 
    const char *getName() HXCPP_OVERRIDE { return "Call"; }
+   ExprType getType() HXCPP_OVERRIDE { return resultType; }
+   bool isBoolInt() HXCPP_OVERRIDE { return resultBool; }
+
+   // A Bool result is 0 or 1 whatever an unsafe cast gave, as a C++ bool from a Dynamic is
+   inline int typedInt(int inValue) { return resultBool ? inValue!=0 : inValue; }
+
    CppiaExpr *link(CppiaModule &inModule) HXCPP_OVERRIDE
    {
+      // Types link before expressions, so the type's own expression type is known.
+      //  Only Int, Bool, Float and String change how the call is used
+      if (resultTypeId>=0)
+      {
+         TypeData *type = inModule.types[resultTypeId];
+         switch(type->expressionType)
+         {
+            case etInt:
+               resultType = etInt;
+               resultBool = type->haxeClass==ClassOf<bool>();
+               break;
+            case etFloat:
+            case etString:
+               resultType = type->expressionType;
+               break;
+            default: ;
+         }
+      }
+      if (CppiaStackVar *local = readLocal(func, inModule))
+      {
+         CppiaModule::LocalCall call = { local, &knownTarget };
+         inModule.localCalls.push_back(call);
+      }
       func = func->link(inModule);
       LinkExpressions(args,inModule);
+      argKinds.resize(args.size());
+      for(int a=0;a<args.size();a++)
+      {
+         switch(args[a]->getType())
+         {
+            case etInt: argKinds[a] = args[a]->isBoolInt() ? cakBool : cakInt; break;
+            case etFloat: argKinds[a] = cakFloat; break;
+            case etString: argKinds[a] = cakString; break;
+            default: argKinds[a] = cakObject;
+         }
+      }
+      argSignature = "(";
+      for(int a=0;a<args.size();a++)
+         switch(argKinds[a])
+         {
+            case cakInt: case cakBool: argSignature += 'i'; break;
+            case cakFloat: argSignature += 'f'; break;
+            case cakString: argSignature += 's'; break;
+            default: argSignature += 'o';
+         }
+      argSignature += ")";
       return this;
    }
-   hx::Object *runObject(CppiaCtx *ctx) HXCPP_OVERRIDE
+
+   // The function of a script closure that takes each argument as the type the call has
+   //  it in, so the call can put them in its frame as they are; 0 when they must be boxed.
+   //  A closure given more arguments than it takes, which ignores the rest, has them boxed
+   ScriptCallable *directTarget(hx::Object *inFunction)
    {
-      hx::Object *funcVal = func->runObject(ctx);
-      BCR_CHECK;
+      ScriptCallable *target = scriptClosureTarget(inFunction);
+      if (!target)
+         return 0;
+      int n = args.size();
+      if (n > (int)target->args.size())
+         return 0;
+      for(int a=0;a<n;a++)
+         if (target->args[a].argType!=callArgType(argKinds[a]))
+            return 0;
+      return target;
+   }
 
-      CPPIA_CHECK_FUNC(funcVal);
+   // The array type a closure's argument wants an object converted to, as __run converts it
+   static inline ArrayType wantedArray(ScriptCallable *inTarget, int inArg)
+   {
+      TypeData *type = inTarget->args[inArg].type;
+      return type ? type->arrayType : arrNotArray;
+   }
 
+   // Pushes a slot for this and the arguments as they are, then runs the closure in that
+   //  frame, leaving its result at ctx->frame. False if an argument breaks, continues,
+   //  returns or throws, and nothing ran
+   bool runDirect(CppiaCtx *ctx, hx::Object *inFunction, ScriptCallable *inTarget)
+   {
+      unsigned char *frame = ctx->pointer;
+      ctx->push( (hx::Object *)0 );
+      for(int a=0;a<args.size();a++)
+      {
+         switch(argKinds[a])
+         {
+            case cakInt:
+            case cakBool:
+               ctx->pushInt(args[a]->runInt(ctx));
+               break;
+            case cakFloat:
+               ctx->pushFloat(args[a]->runFloat(ctx));
+               break;
+            case cakString:
+               ctx->pushString(args[a]->runString(ctx));
+               break;
+            default:
+               {
+                  hx::Object *value = args[a]->runObject(ctx);
+                  ArrayType want = wantedArray(inTarget, a);
+                  if (value && want!=arrNotArray)
+                     value = DynamicToArrayType(value, want);
+                  ctx->pushObject(value);
+               }
+         }
+         BCR_CHECK_RET(false);
+      }
+      ctx->frame = frame;
+      runScriptClosure(ctx, inFunction, args.size(), true);
+      return true;
+   }
+
+   // Calls inFunction through __run, with each argument boxed
+   hx::Object *runBoxed(CppiaCtx *ctx, hx::Object *funcVal)
+   {
       int size = args.size();
 #if (HXCPP_API_LEVEL>=500)
       Array<Dynamic> argArray = Array_obj<Dynamic>::__new(size, size);
@@ -3519,8 +4040,246 @@ struct Call : public CppiaDynamicExpr
       return 0;
    }
 
+   // Each run below calls a script closure that takes the arguments as they are with
+   //  them unboxed, and reads its result as it is when it has the type wanted. Anything
+   //  else goes through runBoxed and converts the result as it always has
+   hx::Object *runObject(CppiaCtx *ctx) HXCPP_OVERRIDE
+   {
+      hx::Object *funcVal = func->runObject(ctx);
+      BCR_CHECK;
+      CPPIA_CHECK_FUNC(funcVal);
+      ScriptCallable *target = directTarget(funcVal);
+      if (!target)
+         return runBoxed(ctx, funcVal);
+      RestoreStack restore(ctx);
+      if (!runDirect(ctx, funcVal, target))
+         return 0;
+      return target->returnType==etObject ? ctx->getObjectPtr() : boxScriptClosureResult(ctx, target);
+   }
+
+   int runInt(CppiaCtx *ctx) HXCPP_OVERRIDE
+   {
+      hx::Object *funcVal = func->runObject(ctx);
+      BCR_CHECK;
+      CPPIA_CHECK_FUNC(funcVal);
+      ScriptCallable *target = directTarget(funcVal);
+      if (!target)
+         return typedInt(ValToInt(runBoxed(ctx, funcVal)));
+      RestoreStack restore(ctx);
+      if (!runDirect(ctx, funcVal, target))
+         return 0;
+      return typedInt(target->returnType==etInt ? ctx->getInt() : ValToInt(boxScriptClosureResult(ctx, target)));
+   }
+
+   // A call with a type gives its result as that type before anything else is made of
+   //  it: an Int call where a Float or a String is wanted gives its Int as one, as
+   //  generated C++ converts a Dynamic to an int first. Where an object is wanted it
+   //  is the closure's own result, as a Dynamic it is assigned to in C++ is
+   Float runFloat(CppiaCtx *ctx) HXCPP_OVERRIDE
+   {
+      if (resultType==etInt)
+         return runInt(ctx);
+      hx::Object *funcVal = func->runObject(ctx);
+      BCR_CHECK;
+      CPPIA_CHECK_FUNC(funcVal);
+      ScriptCallable *target = directTarget(funcVal);
+      if (!target)
+         return ValToFloat(runBoxed(ctx, funcVal));
+      RestoreStack restore(ctx);
+      if (!runDirect(ctx, funcVal, target))
+         return 0;
+      // An Int, as an Int call used with a Float has it, is the Float its box would give
+      if (target->returnType==etInt)
+         return ctx->getInt();
+      return target->returnType==etFloat ? ctx->getFloat() : ValToFloat(boxScriptClosureResult(ctx, target));
+   }
+
+   String runString(CppiaCtx *ctx) HXCPP_OVERRIDE
+   {
+      if (resultType==etInt)
+      {
+         int value = runInt(ctx);
+         BCR_CHECK;
+         return resultBool ? String((bool)value) : String(value);
+      }
+      if (resultType==etFloat)
+      {
+         Float value = runFloat(ctx);
+         BCR_CHECK;
+         return String(value);
+      }
+      hx::Object *funcVal = func->runObject(ctx);
+      BCR_CHECK;
+      CPPIA_CHECK_FUNC(funcVal);
+      ScriptCallable *target = directTarget(funcVal);
+      hx::Object *result = 0;
+      if (!target)
+      {
+         result = runBoxed(ctx, funcVal);
+         BCR_CHECK;
+      }
+      else
+      {
+         RestoreStack restore(ctx);
+         if (!runDirect(ctx, funcVal, target))
+            return String();
+         if (target->returnType==etString)
+            return ctx->getString();
+         result = boxScriptClosureResult(ctx, target);
+      }
+      return result ? result->toString() : String();
+   }
+
+   void runVoid(CppiaCtx *ctx) HXCPP_OVERRIDE
+   {
+      hx::Object *funcVal = func->runObject(ctx);
+      BCR_VCHECK;
+      CPPIA_CHECK_FUNC(funcVal);
+      ScriptCallable *target = directTarget(funcVal);
+      if (!target)
+      {
+         runBoxed(ctx, funcVal);
+         return;
+      }
+      RestoreStack restore(ctx);
+      runDirect(ctx, funcVal, target);
+   }
+
    #ifdef CPPIA_JIT
+   // The result of a call from jitted code, stored at inSlot as inType
+   static void storeResult(unsigned char *inSlot, ExprType inType, hx::Object *inValue)
+   {
+      switch(inType)
+      {
+         case etInt: CppiaCtx::setSlot(inSlot, inValue ? inValue->__ToInt() : 0); break;
+         case etFloat: CppiaCtx::setSlot(inSlot, inValue ? inValue->__ToDouble() : 0.0); break;
+         case etString: CppiaCtx::setSlot(inSlot, inValue ? inValue->toString() : String()); break;
+         case etObject: CppiaCtx::setSlot(inSlot, inValue); break;
+         default: ;
+      }
+   }
+
+   // Boxes the arguments jitted code left after the this slot at inBase, each as its
+   //  kind, and calls inFunction through __run, as callDynamic does
+   hx::Object *runJitBoxed(CppiaCtx *ctx, hx::Object *inFunction, unsigned char *inBase)
+   {
+      int n = args.size();
+      unsigned char *slot = inBase + sizeof(hx::Object *);
+      #define CALL_BOX_ARG(target) \
+         switch(argKinds[a]) \
+         { \
+            case cakInt: target = CppiaCtx::getSlot<int>(slot); break; \
+            case cakBool: target = CppiaCtx::getSlot<int>(slot)!=0; break; \
+            case cakFloat: target = CppiaCtx::getSlot<Float>(slot); break; \
+            case cakString: target = CppiaCtx::getSlot<String>(slot); break; \
+            default: target = CppiaCtx::getSlot<hx::Object *>(slot); \
+         } \
+         slot += callArgSize(argKinds[a]);
+
+      // Each is copied out before the call, whose frame starts at inBase over them
+#if (HXCPP_API_LEVEL<500)
+      if (n<=5)
+      {
+         Dynamic boxed[5];
+         for(int a=0;a<n;a++)
+         {
+            CALL_BOX_ARG(boxed[a])
+         }
+         ctx->pointer = inBase;
+         switch(n)
+         {
+            case 0: return inFunction->__run().mPtr;
+            case 1: return inFunction->__run(boxed[0]).mPtr;
+            case 2: return inFunction->__run(boxed[0],boxed[1]).mPtr;
+            case 3: return inFunction->__run(boxed[0],boxed[1],boxed[2]).mPtr;
+            case 4: return inFunction->__run(boxed[0],boxed[1],boxed[2],boxed[3]).mPtr;
+            default: return inFunction->__run(boxed[0],boxed[1],boxed[2],boxed[3],boxed[4]).mPtr;
+         }
+      }
+#endif
+      Array<Dynamic> argArray = Array_obj<Dynamic>::__new(n,n);
+      for(int a=0;a<n;a++)
+      {
+         Dynamic value;
+         CALL_BOX_ARG(value)
+         argArray[a] = value;
+      }
+      #undef CALL_BOX_ARG
+      ctx->pointer = inBase;
+      return inFunction->__Run(argArray).mPtr;
+   }
+
+   // Called by jitted code with ctx->frame at a slot for this and the arguments after
+   //  it, each as its kind. Leaves the result in that slot as RESULT
+   template<int RESULT>
+   static void SLJIT_FUNC runJit(CppiaCtx *ctx, hx::Object *inFunction, Call *inCall)
+   {
+      if (!inFunction)
+      {
+         ctx->exception = Dynamic(HX_CSTRING("Null Function")).mPtr;
+         __hx_stack_set_last_exception();
+         return;
+      }
+      unsigned char *base = ctx->frame;
+      unsigned char *oldPointer = ctx->pointer;
+      TRY_NATIVE
+         ScriptCallable *target = inCall->directTarget(inFunction);
+         if (target)
+         {
+            unsigned char *slot = base + sizeof(hx::Object *);
+            for(int a=0;a<inCall->args.size();a++)
+            {
+               ExprType type = callArgType(inCall->argKinds[a]);
+               if (type==etObject)
+               {
+                  hx::Object *value = CppiaCtx::getSlot<hx::Object *>(slot);
+                  ArrayType want = wantedArray(target, a);
+                  if (value && want!=arrNotArray)
+                     CppiaCtx::setSlot(slot, DynamicToArrayType(value, want));
+               }
+               slot += callArgSize(inCall->argKinds[a]);
+            }
+            ctx->pointer = slot;
+            runScriptClosure(ctx, inFunction, inCall->args.size(), false);
+            if (!ctx->exception && RESULT!=etVoid && target->returnType!=RESULT)
+               storeResult(base, (ExprType)RESULT, boxScriptClosureResult(ctx, target));
+         }
+         else
+            storeResult(base, (ExprType)RESULT, inCall->runJitBoxed(ctx, inFunction, base));
+      CATCH_NATIVE
+      ctx->pointer = oldPointer;
+      ctx->frame = base;
+   }
+
    void genCode(CppiaCompiler *compiler, const JitVal &inDest,ExprType destType) HXCPP_OVERRIDE
+   {
+      // A call with a type is made for that type and converted to what is wanted, as
+      //  runFloat and runString convert it: an Int where a Float is, as for an
+      //  operand beside a Float, an Int or Float where a String is. A Bool call's
+      //  Int is made 0 or 1, as runInt makes it
+      bool wantsOther = destType==etInt || destType==etFloat || destType==etString;
+      if (resultType==etInt && wantsOther && (destType!=etInt || resultBool))
+      {
+         genCall(compiler, sJitTemp0, etInt);
+         if (resultBool)
+         {
+            JumpId isZero = compiler->compare(cmpI_EQUAL, sJitTemp0.as(jtInt), (int)0);
+            compiler->move(sJitTemp0.as(jtInt), 1);
+            compiler->comeFrom(isZero);
+         }
+         compiler->convert(sJitTemp0, etInt, inDest, destType, resultBool);
+         return;
+      }
+      if (resultType==etFloat && wantsOther && destType!=etFloat)
+      {
+         genCall(compiler, sJitTempF0, etFloat);
+         compiler->convert(sJitTempF0, etFloat, inDest, destType);
+         return;
+      }
+      genCall(compiler, inDest, destType);
+   }
+
+   void genCall(CppiaCompiler *compiler, const JitVal &inDest,ExprType destType)
    {
       JitTemp functionObject(compiler, jtPointer);
       func->genCode(compiler, functionObject, etObject );
@@ -3528,21 +4287,67 @@ struct Call : public CppiaDynamicExpr
       {
       AutoFramePos frame(compiler);
 
+      // A slot for this, which a script closure fills, then each argument as the call
+      //  has it
+      compiler->addFrame(etObject);
       for(int a=0;a<args.size();a++)
       {
-         args[a]->genCode(compiler, JitFramePos(compiler->getCurrentFrameSize(),etObject), etObject);
-         compiler->addFrame(etObject);
+         ExprType type = callArgType(argKinds[a]);
+         args[a]->genCode(compiler, JitFramePos(compiler->getCurrentFrameSize(),type), type);
+         compiler->addFrame(type);
       }
       // restore frame size
       }
 
-      compiler->add(sJitCtxFrame, sJitFrame, compiler->getCurrentFrameSize());
+      int framePos = compiler->getCurrentFrameSize();
+      compiler->add(sJitCtxFrame, sJitFrame, framePos);
 
-      compiler->callNative((void *)callDynamic,sJitCtx,functionObject,JitVal( (int)args.size() ) );
+      ExprType resultType = destType==etNull ? etVoid : destType;
+
+      // A script closure whose function takes these arguments, and gives the result
+      //  wanted, as they are, and is compiled, is called as a direct call calls,
+      //  with its result where the general way leaves one. The checks and the copy
+      //  of its captured variables are in line, so the call makes no other
+      //  A call that wants an object, as one whose result is an operand of an operator
+      //  does, since Haxe writes a call's result without its type, takes a result of
+      //  any type and boxes it as the general way boxes it
+      std::vector<JumpId> general;
+      bool boxResult = resultType==etObject;
+      int signature = internCallSignature(resultType==etVoid || boxResult ? argSignature : argSignature + callReturnCode(resultType));
+      bool returns = resultType!=etVoid && !boxResult;
+      // A call through a local that only ever holds closures of one function is
+      //  checked here, once: its signature is the call's, or the call goes the
+      //  way of any other. That function compiles now, with the function calling
+      //  it, rather than on its first call, so its code is known
+      ScriptCallable *known = knownTarget;
+      if (known && ((returns ? known->callSigFull : known->callSigArgs)!=signature || (boxResult && known->returnType==etVoid)))
+         known = 0;
+      if (known && !known->getCompiled())
+         known->compile();
+      if (known && known->getCompiled())
+         genKnownClosureCall(compiler, functionObject, framePos, known, general, boxResult);
+      else
+         genScriptClosureCall(compiler, functionObject, framePos, signature, returns, general, boxResult);
+      compiler->setMaxPointer();
+      JumpId called = compiler->jump();
+      for(int i=0;i<general.size();i++)
+         compiler->comeFrom(general[i]);
+
+      void *helper = 0;
+      switch(resultType)
+      {
+         case etInt: helper = (void *)runJit<etInt>; break;
+         case etFloat: helper = (void *)runJit<etFloat>; break;
+         case etString: helper = (void *)runJit<etString>; break;
+         case etObject: helper = (void *)runJit<etObject>; break;
+         default: helper = (void *)runJit<etVoid>;
+      }
+      compiler->callNative(helper, sJitCtx, functionObject, JitVal((void *)this));
+      compiler->comeFrom(called);
 
       compiler->checkException();
-      if (destType!=etVoid)
-         compiler->convertResult( etObject, inDest, destType );
+      if (resultType!=etVoid)
+         compiler->convertResult( resultType, inDest, destType );
    }
    #endif
 };
@@ -3694,7 +4499,10 @@ struct CallMember : public CppiaExpr
                CPPIALOG("Warning - calling super host '%s' from cppia can lead to infinte recursion\n", field.utf8_str());
 
             //CPPIALOG(" found function %s\n", func.signature );
-            replace = new CallHaxe( this, func, thisExpr, args, false, callSuperField && func.superExecute, type->name);
+            CallHaxe *call = new CallHaxe( this, func, thisExpr, args, false, callSuperField && func.superExecute, type->name);
+            call->setReceiver(type->cppiaClass, type->haxeBase);
+            call->setEntries(type->haxeBase);
+            replace = call;
          }
       }
 
@@ -3706,6 +4514,15 @@ struct CallMember : public CppiaExpr
             //CPPIALOG(" found function %s\n", func.signature );
             replace = new CallHaxe( this, func, thisExpr, args, false, false, type->name );
          }
+      }
+
+      // A host class the compiler wrote no script functions for: a private class, or
+      //  the class behind an abstract, reached through code inlined into the script
+      if (!replace && !callSuperField && !type->cppiaClass && type->haxeClass.mPtr)
+      {
+         ScriptNamedFunction func = HaxeNativeClass::findScriptCall(type->haxeClass, field, false);
+         if (func.signature)
+            replace = new CallHaxe( this, func, thisExpr, args, false, false, type->name );
       }
 
       if (!replace && type->name==HX_CSTRING("String"))
@@ -3772,6 +4589,9 @@ struct CallMember : public CppiaExpr
       }
 
       {
+         // The script named a host class, so this call could have been typed
+         if (!type->isDynamic && !type->cppiaClass && type->haxeClass.mPtr)
+            HaxeNativeClass::callByName(type->name, field);
          replace = new Call( this, fieldId, thisExpr, args );
          replace->link(inModule);
          delete this;
@@ -3931,9 +4751,23 @@ struct MemReference : public CppiaExpr
      }
      else
      {
-        JitFramePos target(offset, isBoolInt() ? jtByte : getJitType(getType()));
+        // An Int or Float local can be in a register
+        JitVal target = isBoolInt() ? (JitVal)JitFramePos(offset, jtByte) :
+                                      compiler->local(offset, getJitType(getType()));
         compiler->convert( target,getType(),inDest, destType, isBoolInt() );
      }
+   }
+
+   JitVal genOperand(CppiaCompiler *compiler, ExprType inType, bool inAcrossCode) HXCPP_OVERRIDE
+   {
+      if (isBoolInt() || inType!=getType() || (inType!=etInt && inType!=etFloat))
+         return JitVal();
+      if (REFMODE==locStack)
+         return compiler->local(offset, getJitType(inType));
+      // A call can change a field
+      if (REFMODE==locThis && !inAcrossCode)
+         return JitThisPos(offset, getJitType(inType));
+      return JitVal();
    }
    #endif
 
@@ -4019,12 +4853,23 @@ static hx::Object * SLJIT_FUNC modObjectFloat(hx::Object *inVal, double *inMod)
 }
 
 
+// The value of a compound assignment as inType, read in place when it takes no
+//  code to find, or found into inScratch
+static JitVal genSetterValue(CppiaCompiler *compiler, CppiaExpr *inExpr, ExprType inType, const JitVal &inScratch)
+{
+   JitVal value = inExpr->genOperand(compiler, inType, false);
+   if (value.valid())
+      return value;
+   inExpr->genCode(compiler, inScratch, inType);
+   return inScratch;
+}
+
 void genBitOpSet(CppiaCompiler *compiler, BitOp bitOp, const JitVal &ioValue, ExprType exprType, CppiaExpr *inExpr)
 {
    if (exprType==etInt)
    {
-      inExpr->genCode(compiler, sJitTemp2, etInt);
-      compiler->bitOp(bitOp, ioValue, ioValue, sJitTemp2);
+      JitVal value = genSetterValue(compiler, inExpr, etInt, sJitTemp2);
+      compiler->bitOp(bitOp, ioValue, ioValue, value);
    }
    else
    {
@@ -4044,13 +4889,13 @@ void genSetter(CppiaCompiler *compiler, const JitVal &ioValue, ExprType exprType
       case aoMult:
          if (exprType==etInt)
          {
-            inExpr->genCode(compiler, sJitTemp0, etInt);
-            compiler->mult(ioValue, sJitTemp0, ioValue,false);
+            JitVal value = genSetterValue(compiler, inExpr, etInt, sJitTemp0);
+            compiler->mult(ioValue, value, ioValue,false);
          }
          else if (exprType==etFloat)
          {
-            inExpr->genCode(compiler, sJitTempF0, etFloat);
-            compiler->mult(ioValue, sJitTempF0, ioValue,true);
+            JitVal value = genSetterValue(compiler, inExpr, etFloat, sJitTempF0);
+            compiler->mult(ioValue, value, ioValue,true);
          }
          else
          {
@@ -4089,13 +4934,13 @@ void genSetter(CppiaCompiler *compiler, const JitVal &ioValue, ExprType exprType
       case aoAdd:
          if (exprType==etInt)
          {
-            inExpr->genCode(compiler, sJitTemp0, etInt);
-            compiler->add(ioValue, sJitTemp0, ioValue);
+            JitVal value = genSetterValue(compiler, inExpr, etInt, sJitTemp0);
+            compiler->add(ioValue, value, ioValue);
          }
          else if (exprType==etFloat)
          {
-            inExpr->genCode(compiler, sJitTempF0, etFloat);
-            compiler->add(ioValue, sJitTempF0, ioValue);
+            JitVal value = genSetterValue(compiler, inExpr, etFloat, sJitTempF0);
+            compiler->add(ioValue, value, ioValue);
          }
          else if (exprType==etString)
          {
@@ -4125,13 +4970,13 @@ void genSetter(CppiaCompiler *compiler, const JitVal &ioValue, ExprType exprType
       case aoSub:
          if (exprType==etInt)
          {
-            inExpr->genCode(compiler, sJitTemp0, etInt);
-            compiler->sub(ioValue, ioValue, sJitTemp0, false);
+            JitVal value = genSetterValue(compiler, inExpr, etInt, sJitTemp0);
+            compiler->sub(ioValue, ioValue, value, false);
          }
          else if (exprType==etFloat)
          {
-            inExpr->genCode(compiler, sJitTempF0, etFloat);
-            compiler->sub(ioValue, ioValue, sJitTempF0, true);
+            JitVal value = genSetterValue(compiler, inExpr, etFloat, sJitTempF0);
+            compiler->sub(ioValue, ioValue, value, true);
          }
          else
          {
@@ -4147,8 +4992,8 @@ void genSetter(CppiaCompiler *compiler, const JitVal &ioValue, ExprType exprType
       case aoDiv:
          if (exprType==etFloat)
          {
-            inExpr->genCode(compiler, sJitTempF0, etFloat);
-            compiler->fdiv(ioValue, ioValue, sJitTempF0);
+            JitVal value = genSetterValue(compiler, inExpr, etFloat, sJitTempF0);
+            compiler->fdiv(ioValue, ioValue, value);
          }
          else
          {
@@ -4276,6 +5121,11 @@ struct MemReferenceSetter : public CppiaExpr
    CppiaExpr *object;
    CppiaExpr *value;
    AssignOp  op;
+   #ifdef CPPIA_JIT
+   // Whether finding the value of a compound assignment to a local writes that
+   //  local, which the jit's first pass over the function sees
+   bool      valueWritesTarget;
+   #endif
 
 
    MemReferenceSetter(MemReference<T,REFMODE> *inSrc, CppiaExpr *inValue, AssignOp inOp)
@@ -4285,6 +5135,9 @@ struct MemReferenceSetter : public CppiaExpr
       object = inSrc->object;
       pointer = inSrc->pointer;
       value = inValue;
+      #ifdef CPPIA_JIT
+      valueWritesTarget = true;
+      #endif
    }
    ExprType getType() HXCPP_OVERRIDE
    {
@@ -4356,6 +5209,18 @@ struct MemReferenceSetter : public CppiaExpr
    }
 
    #ifdef CPPIA_JIT
+   // The compound assignments genSetter makes on its operand in place, with
+   //  the value in a scratch register
+   bool directSetter()
+   {
+      if (getType()==etInt)
+         return op==aoAdd || op==aoSub || op==aoMult || op==aoAnd || op==aoOr ||
+                op==aoXOr || op==aoShl || op==aoShr || op==aoUShr;
+      if (getType()==etFloat)
+         return op==aoAdd || op==aoSub || op==aoMult || op==aoDiv;
+      return false;
+   }
+
    void genCode(CppiaCompiler *compiler, const JitVal &inDest,ExprType destType) HXCPP_OVERRIDE
    {
       JitType targetType = sizeof(T)==1 ? jtByte : sizeof(T)==2 ? jtShort : getJitType(getType());
@@ -4397,9 +5262,18 @@ struct MemReferenceSetter : public CppiaExpr
          case locStack:
             {
             JitVal target = REFMODE==locThis ?  (JitVal)JitThisPos(offset, targetType ) :
-                                                (JitVal)JitFramePos(offset,targetType );
+                            useTemp ?           (JitVal)JitFramePos(offset,targetType ) :
+                                                compiler->local(offset, targetType, true);
 
-            if (op==aoSet)
+            if (op!=aoSet && target.position==jposRegister && !valueWritesTarget && directSetter())
+            {
+               // A local in a register takes the operation in place, which reads
+               //  it after finding the value, so only where finding the value
+               //  does not write the local: the interpreter reads it before
+               genSetter(compiler, target, getType(), op, value);
+               compiler->convert( target, getType(),inDest, destType );
+            }
+            else if (op==aoSet)
             {
                if (useTemp)
                {
@@ -4428,9 +5302,12 @@ struct MemReferenceSetter : public CppiaExpr
             }
             else
             {
+               int writesBefore = REFMODE==locStack ? compiler->localWrites(offset) : 0;
                JitTemp tmp(compiler,getType());
                compiler->move(tmp,target);
                genSetter(compiler, tmp, getType(), op, value);
+               if (REFMODE==locStack && compiler->countingLocals())
+                  valueWritesTarget = compiler->localWrites(offset)!=writesBefore;
                compiler->move(target,tmp);
 
                #ifdef HXCPP_GC_GENERATIONAL
@@ -4733,7 +5610,11 @@ struct MemReferenceCrement : public CppiaExpr
             break;
 
          case locStack:
-            ioPtr = JitFramePos(offset,jtInt);
+            // An Int or Float local can be in a register
+            if (getType()==etInt || getType()==etFloat)
+               ioPtr = compiler->local(offset, getJitType(getType()), true);
+            else
+               ioPtr = JitFramePos(offset,jtInt);
             break;
       }
 
@@ -4741,7 +5622,11 @@ struct MemReferenceCrement : public CppiaExpr
       {
          case etInt:
             ioPtr.type = jtInt;
-            if ( inDest.type==jtVoid)
+            if ( inDest.type==jtVoid && ioPtr.position==jposRegister)
+            {
+               compiler->add( ioPtr, ioPtr, diff );
+            }
+            else if ( inDest.type==jtVoid)
             {
                compiler->move( sJitTemp1.as(jtInt), ioPtr );
                compiler->add( ioPtr,  sJitTemp1.as(jtInt), diff );
@@ -5333,6 +6218,19 @@ struct DataVal : public CppiaExprWithValue
             break;
          default: ;
       }
+   }
+
+   // An Int as an immediate, and a number wanted as a Float where genCode keeps it
+   JitVal genOperand(CppiaCompiler *compiler, ExprType inType, bool inAcrossCode) HXCPP_OVERRIDE
+   {
+      if (inType==etInt && getType()==etInt)
+         return JitVal(runInt(0));
+      if (inType==etFloat && (getType()==etInt || getType()==etFloat))
+      {
+         doubleConversion = runFloat(0);
+         return JitAbsolutePos(&doubleConversion, jtFloat);
+      }
+      return JitVal();
    }
    #endif
 };
@@ -6564,6 +7462,11 @@ struct VarDecl : public CppiaVoidExpr
    {
       var.link(inModule);
       init = init ? init->link(inModule) : 0;
+      // A declaration writes the variable once, without a value too, which
+      //  makes it null. A function literal makes a closure of that function
+      var.writes++;
+      if (init && var.expressionType==etObject)
+         var.literal = dynamic_cast<ScriptCallable *>(init);
       return this;
    }
 
@@ -6572,6 +7475,20 @@ struct VarDecl : public CppiaVoidExpr
    #ifdef CPPIA_JIT
    void genCode(CppiaCompiler *compiler, const JitVal &inDest, ExprType destType) HXCPP_OVERRIDE
    {
+      // An Int or Float local can be in a register
+      if (var.expressionType==etInt || var.expressionType==etFloat)
+      {
+         JitVal reg = compiler->local(var.stackPos, getJitType(var.expressionType), true);
+         if (reg.position==jposRegister)
+         {
+            if (init)
+               init->genCode(compiler, reg, var.expressionType );
+            else
+               compiler->returnNull(reg, var.expressionType);
+            return;
+         }
+      }
+
       JitFramePos pos(var.stackPos,var.expressionType);
       if (init)
       {
@@ -6770,6 +7687,7 @@ struct WhileExpr : public CppiaVoidExpr
    #ifdef CPPIA_JIT
    void genCode(CppiaCompiler *compiler, const JitVal &inDest, ExprType destType) HXCPP_OVERRIDE
    {
+      compiler->beginLoop();
       LabelId oldCont = compiler->setContinuePos( compiler->addLabel() );
       QuickVec<JumpId> oldBreaks;
       compiler->swapBreakList(oldBreaks);
@@ -6794,6 +7712,7 @@ struct WhileExpr : public CppiaVoidExpr
 
       compiler->setContinuePos(oldCont);
       compiler->swapBreakList(oldBreaks);
+      compiler->endLoop();
    }
    #endif
 };
@@ -7168,7 +8087,7 @@ struct TryExpr : public CppiaVoidExpr
             compiler->move(exception, (void *)0);
             compiler->comeFrom(notNull);
             ExprType type = c.var.expressionType;
-            compiler->convert(exception, etObject, JitFramePos(c.var.stackPos, getJitType(type)), type);
+            compiler->convert(exception, etObject, compiler->local(c.var.stackPos, getJitType(type), true), type);
             compiler->move(exception, (void *)0);
 
             c.body->genCode(compiler, inDest, destType);
@@ -7270,6 +8189,12 @@ struct VarRef : public CppiaExpr
       return this;
    }
 };
+
+CppiaStackVar *readLocal(CppiaExpr *inExpr, CppiaModule &inModule)
+{
+   VarRef *ref = dynamic_cast<VarRef *>(inExpr);
+   return ref && inModule.layout ? inModule.layout->findVar(ref->varId) : 0;
+}
 
 
 /*
@@ -7406,17 +8331,64 @@ struct RetVal : public CppiaVoidExpr
 
 
 
+#ifdef CPPIA_JIT
+// The operands of a binary operator as inType, each read where it is when it can
+//  be. When the right takes no code to find, a constant or a local or field of
+//  this, nothing runs between finding the left and the operator, so the right is
+//  read in place and the left too, or found into inLeftScratch. Otherwise the
+//  right is found into inRightScratch after the left, which goes into inTemp,
+//  unless it is a constant or a local that finding the right does not write.
+//  ioRightWrites says whether finding the right writes any local: the first
+//  pass over the function finds out, and the passes after it read it. The
+//  first pass measures the left in inTemp, which needs as much as in place
+static void genOperands(CppiaCompiler *compiler, CppiaExpr *inLeft, CppiaExpr *inRight, ExprType inType,
+                        const JitVal &inTemp, const JitVal &inLeftScratch, const JitVal &inRightScratch,
+                        bool &ioRightWrites, JitVal &outLeft, JitVal &outRight)
+{
+   outRight = inRight->genOperand(compiler, inType, false);
+   if (outRight.valid())
+   {
+      outLeft = inLeft->genOperand(compiler, inType, false);
+      if (!outLeft.valid())
+      {
+         inLeft->genCode(compiler, inLeftScratch, inType);
+         outLeft = inLeftScratch;
+      }
+      return;
+   }
+
+   outLeft = ioRightWrites ? JitVal() : inLeft->genOperand(compiler, inType, true);
+   if (!outLeft.valid())
+   {
+      inLeft->genCode(compiler, inTemp, inType);
+      outLeft = inTemp;
+   }
+   int writes = compiler->localWrites();
+   inRight->genCode(compiler, inRightScratch, inType);
+   if (compiler->countingLocals())
+      ioRightWrites = compiler->localWrites()!=writes;
+   outRight = inRightScratch;
+}
+#endif
+
 struct BinOp : public CppiaExpr
 {
    CppiaExpr *left;
    CppiaExpr *right;
    ExprType type;
+   #ifdef CPPIA_JIT
+   // Whether finding the right operand writes a local, for genOperands
+   bool rightWrites;
+   #endif
 
    BinOp(CppiaStream &stream)
    {
       left = createCppiaExpr(stream);
       right = createCppiaExpr(stream);
       type = etFloat;
+      #ifdef CPPIA_JIT
+      rightWrites = true;
+      #endif
    }
 
    ExprType getType() HXCPP_OVERRIDE { return type; }
@@ -7478,28 +8450,28 @@ struct OpMult : public BinOp
       else if (destType==etInt || (left->getType()==etInt && right->getType()==etInt) )
       {
          JitTemp lval(compiler,jtInt);
-         left->genCode(compiler,lval,etInt);
-         right->genCode(compiler,sJitTemp0.as(jtInt),etInt);
+         JitVal l, r;
+         genOperands(compiler, left, right, etInt, lval, sJitTemp0.as(jtInt), sJitTemp0.as(jtInt), rightWrites, l, r);
          if (destType==etInt)
-            compiler->mult(inDest.as(jtInt),lval,sJitTemp0.as(jtInt),false);
+            compiler->mult(inDest.as(jtInt),l,r,false);
          else
          {
-            compiler->mult(sJitTemp1.as(jtInt),lval,sJitTemp0.as(jtInt),false);
+            compiler->mult(sJitTemp1.as(jtInt),l,r,false);
             compiler->convert(sJitTemp1.as(jtInt),etInt, inDest, destType);
          }
       }
       else
       {
          JitTemp lval(compiler,jtFloat);
-         left->genCode(compiler,lval,etFloat);
-         right->genCode(compiler,sJitTempF0,etFloat);
+         JitVal l, r;
+         genOperands(compiler, left, right, etFloat, lval, sJitTempF0, sJitTempF0, rightWrites, l, r);
          if (destType==etFloat && !isMemoryVal(inDest) )
          {
-            compiler->mult(inDest.as(jtFloat),lval,sJitTempF0,true);
+            compiler->mult(inDest.as(jtFloat),l,r,true);
          }
          else
          {
-            compiler->mult(sJitTempF1,lval,sJitTempF0,true);
+            compiler->mult(sJitTempF1,l,r,true);
             compiler->convert(sJitTempF1,etFloat, inDest, destType);
          }
       }
@@ -7538,28 +8510,28 @@ struct OpSub : public BinOp
       else if (destType==etInt || (left->getType()==etInt && right->getType()==etInt) )
       {
          JitTemp lval(compiler,jtInt);
-         left->genCode(compiler,lval,etInt);
-         right->genCode(compiler,sJitTemp0.as(jtInt),etInt);
+         JitVal l, r;
+         genOperands(compiler, left, right, etInt, lval, sJitTemp0.as(jtInt), sJitTemp0.as(jtInt), rightWrites, l, r);
          if (destType==etInt)
          {
-            compiler->sub(inDest.as(jtInt),lval,sJitTemp0,false);
+            compiler->sub(inDest.as(jtInt),l,r,false);
          }
          else
          {
-            compiler->sub(sJitTemp1.as(jtInt),lval,sJitTemp0,false);
+            compiler->sub(sJitTemp1.as(jtInt),l,r,false);
             compiler->convert(sJitTemp1.as(jtInt),etInt, inDest, destType);
          }
       }
       else
       {
          JitTemp lval(compiler,jtFloat);
-         left->genCode(compiler,lval,etFloat);
-         right->genCode(compiler,sJitTempF0,etFloat);
+         JitVal l, r;
+         genOperands(compiler, left, right, etFloat, lval, sJitTempF0, sJitTempF0, rightWrites, l, r);
          if (destType==etFloat)
-            compiler->sub(inDest.as(jtFloat),lval,sJitTempF0,true);
+            compiler->sub(inDest.as(jtFloat),l,r,true);
          else
          {
-            compiler->sub(sJitTempF1,lval,sJitTempF0,true);
+            compiler->sub(sJitTempF1,l,r,true);
             compiler->convert(sJitTempF1,etFloat, inDest, destType);
          }
       }
@@ -7605,15 +8577,15 @@ struct OpDiv : public BinOp
       else
       {
          JitTemp lval(compiler,jtFloat);
-         left->genCode(compiler,lval,etFloat);
-         right->genCode(compiler,sJitTempF0,etFloat);
+         JitVal l, r;
+         genOperands(compiler, left, right, etFloat, lval, sJitTempF0, sJitTempF0, rightWrites, l, r);
          if (destType==etFloat)
          {
-            compiler->fdiv(inDest,lval,sJitTempF0);
+            compiler->fdiv(inDest,l,r);
          }
          else
          {
-            compiler->fdiv(sJitTempF0,lval,sJitTempF0);
+            compiler->fdiv(sJitTempF0,l,r);
             compiler->convert(sJitTempF0, etFloat, inDest, destType);
          }
       }
@@ -7846,10 +8818,17 @@ struct BitOpBase : public CppiaIntExpr
 {
    CppiaExpr *left;
    CppiaExpr *right;
+   #ifdef CPPIA_JIT
+   // Whether finding the right operand writes a local, for genOperands
+   bool rightWrites;
+   #endif
    BitOpBase(CppiaStream &stream)
    {
       left = createCppiaExpr(stream);
       right = createCppiaExpr(stream);
+      #ifdef CPPIA_JIT
+      rightWrites = true;
+      #endif
    }
    const char *getName() HXCPP_OVERRIDE = 0;
    CppiaExpr *link(CppiaModule &inModule) HXCPP_OVERRIDE
@@ -7866,13 +8845,13 @@ struct BitOpBase : public CppiaIntExpr
    void genCode(CppiaCompiler *compiler, const JitVal &inDest, ExprType destType) HXCPP_OVERRIDE
    {
       JitTemp tLeft(compiler, jtInt);
-      left->genCode(compiler, tLeft, etInt);
-      right->genCode(compiler, sJitTemp2, etInt);
+      JitVal l, r;
+      genOperands(compiler, left, right, etInt, tLeft, sJitTemp0.as(jtInt), sJitTemp2, rightWrites, l, r);
       if (destType==etInt)
-         compiler->bitOp( getBitOp(), inDest, tLeft, sJitTemp2 );
+         compiler->bitOp( getBitOp(), inDest, l, r );
       else
       {
-         compiler->bitOp( getBitOp(), sJitTemp2.as(jtInt), tLeft, sJitTemp2 );
+         compiler->bitOp( getBitOp(), sJitTemp2.as(jtInt), l, r );
          compiler->convert(sJitTemp2, etInt, inDest, destType);
       }
    }
@@ -8124,60 +9103,103 @@ struct SpecialAdd : public CppiaExpr
             right->genCode(compiler, JitVal(), etObject);
          }
       }
+      else if (destType==etInt || destType==etFloat || destType==etObject)
+      {
+         // Two Ints, from Int boxes or not, add as Ints, and wrap, and Ints and
+         //  Floats from boxes add as Floats, as Dynamic's + adds them. Anything
+         //  else takes it, with the Ints boxed as before, as does a Float that is
+         //  not in a box yet, which boxes as an Int when it is whole and small
+         ExprType leftType = dynamicOperandType(left, false);
+         ExprType rightType = dynamicOperandType(right, false);
+         JitTemp lhs(compiler, leftType);
+         left->genCode(compiler, lhs, leftType);
+         JitTemp rhs(compiler, rightType);
+         right->genCode(compiler, rhs, rightType);
+
+         std::vector<JumpId> done;
+         std::vector<JumpId> notInt;
+         std::vector<JumpId> general;
+         genIntOperand(compiler, lhs, leftType, sJitTemp2, general, notInt);
+         genIntOperand(compiler, rhs, rightType, sJitTemp1, general, notInt);
+         compiler->add(sJitTemp1.as(jtInt), sJitTemp2.as(jtInt), sJitTemp1.as(jtInt));
+         compiler->convert(sJitTemp1.as(jtInt), etInt, inDest, destType);
+         done.push_back( compiler->jump() );
+
+         jumpsHere(compiler, notInt);
+         genFloatOperand(compiler, lhs, leftType, sJitTempF1, general);
+         genFloatOperand(compiler, rhs, rightType, sJitTempF2, general);
+         compiler->add(sJitTempF1, sJitTempF1, sJitTempF2);
+         compiler->convert(sJitTempF1, etFloat, inDest, destType);
+         done.push_back( compiler->jump() );
+
+         jumpsHere(compiler, general);
+         JitTemp leftObj(compiler, jtPointer);
+         JitTemp rightObj(compiler, jtPointer);
+         JitVal o0 = genBoxedOperand(compiler, lhs, leftType, leftObj);
+         JitVal o1 = genBoxedOperand(compiler, rhs, rightType, rightObj);
+         genDynamicAdd(compiler, o0, o1, inDest, destType);
+         jumpsHere(compiler, done);
+      }
       else
       {
          JitTemp tLeft(compiler,jtPointer);
          left->genCode(compiler, tLeft, etObject);
          right->genCode(compiler, sJitTemp1.as(jtPointer), etObject);
+         genDynamicAdd(compiler, tLeft, sJitTemp1.as(jtPointer), inDest, destType);
+      }
+   }
 
-         switch(destType)
-         {
-            case etString:
-               if (inDest.offset==0)
-               {
-                  compiler->callNative((void *)dynamicAddStr, tLeft, sJitTemp1.as(jtPointer), inDest.getReg());
-                  compiler->checkException();
-               }
-               else
-               {
-                  compiler->add(sJitTemp2, inDest.getReg(), inDest.offset);
-                  compiler->callNative((void *)dynamicAddStr, tLeft, sJitTemp1.as(jtPointer), sJitTemp2);
-                  compiler->checkException();
-               }
-               break;
-
-            case etObject:
-               compiler->callNative((void *)dynamicAddObj, tLeft, sJitTemp1.as(jtPointer));
+   // Dynamic's + on the objects at inLeft and inRight, its result as destType
+   static void genDynamicAdd(CppiaCompiler *compiler, const JitVal &inLeft, const JitVal &inRight,
+                             const JitVal &inDest, ExprType destType)
+   {
+      switch(destType)
+      {
+         case etString:
+            if (inDest.offset==0)
+            {
+               compiler->callNative((void *)dynamicAddStr, inLeft, inRight, inDest.getReg());
                compiler->checkException();
-               compiler->move(inDest, sJitReturnReg.as(jtPointer));
-               break;
-
-            case etInt:
-               compiler->callNative((void *)dynamicAddInt, tLeft, sJitTemp1.as(jtPointer));
+            }
+            else
+            {
+               compiler->add(sJitTemp2, inDest.getReg(), inDest.offset);
+               compiler->callNative((void *)dynamicAddStr, inLeft, inRight, sJitTemp2);
                compiler->checkException();
-               compiler->move(inDest, sJitReturnReg.as(jtInt));
-               break;
+            }
+            break;
 
-            case etFloat:
-               if (isMemoryVal(inDest))
-               {
-                  compiler->callNative((void *)dynamicAddFloat, tLeft, sJitTemp1.as(jtPointer),inDest.as(jtFloat));
-                  compiler->checkException();
-               }
-               else
-               {
-                  JitTemp result(compiler,jtFloat);
-                  compiler->callNative((void *)dynamicAddFloat, tLeft, sJitTemp1.as(jtPointer), result);
-                  compiler->checkException();
-                  compiler->move(inDest,result);
-               }
-               break;
+         case etObject:
+            compiler->callNative((void *)dynamicAddObj, inLeft, inRight);
+            compiler->checkException();
+            compiler->move(inDest, sJitReturnReg.as(jtPointer));
+            break;
+
+         case etInt:
+            compiler->callNative((void *)dynamicAddInt, inLeft, inRight);
+            compiler->checkException();
+            compiler->move(inDest, sJitReturnReg.as(jtInt));
+            break;
+
+         case etFloat:
+            if (isMemoryVal(inDest))
+            {
+               compiler->callNative((void *)dynamicAddFloat, inLeft, inRight,inDest.as(jtFloat));
+               compiler->checkException();
+            }
+            else
+            {
+               JitTemp result(compiler,jtFloat);
+               compiler->callNative((void *)dynamicAddFloat, inLeft, inRight, result);
+               compiler->checkException();
+               compiler->move(inDest,result);
+            }
+            break;
 
 
-            default:
-               // Nothing to do
-               ;
-         }
+         default:
+            // Nothing to do
+            ;
       }
    }
    #endif
@@ -8313,31 +9335,31 @@ struct OpAdd : public BinOp
       else if (destType==etInt || (left->getType()==etInt && right->getType()==etInt) )
       {
          JitTemp temp(compiler,jtInt);
-         left->genCode(compiler,temp,etInt);
-         right->genCode(compiler,sJitTemp0,etInt);
+         JitVal l, r;
+         genOperands(compiler, left, right, etInt, temp, sJitTemp0.as(jtInt), sJitTemp0.as(jtInt), rightWrites, l, r);
          if (destType==etInt)
          {
-            compiler->add( inDest, temp, sJitTemp0.as(jtInt) );
+            compiler->add( inDest, l, r );
          }
          else
          {
-            compiler->add( sJitTemp0.as(jtInt), temp, sJitTemp0.as(jtInt) );
+            compiler->add( sJitTemp0.as(jtInt), l, r );
             compiler->convert(sJitTemp0, etInt, inDest, destType);
          }
       }
       else
       {
          JitTemp temp(compiler,jtFloat);
-         left->genCode(compiler,temp,etFloat);
-         right->genCode(compiler,sJitTempF0,etFloat);
+         JitVal l, r;
+         genOperands(compiler, left, right, etFloat, temp, sJitTempF0, sJitTempF0, rightWrites, l, r);
          if (destType==etObject || destType==etString)
          {
-            compiler->add( sJitTempF0, temp, sJitTempF0 );
+            compiler->add( sJitTempF0, l, r );
             compiler->convert(sJitTempF0, etFloat, inDest, destType);
          }
          else
          {
-            compiler->add( inDest, temp, sJitTempF0 );
+            compiler->add( inDest, l, r );
          }
       }
    }
@@ -8411,7 +9433,19 @@ struct OpMod : public BinOp
       }
       else if (left->getType()==etInt && right->getType()==etInt)
       {
-         
+         // A constant divisor other than 0 and -1, as in i % 1000, needs neither the
+         //  check below nor the temporaries: the dividend goes straight into the
+         //  register the division takes it in, and the divisor in as an immediate
+         int divisor = 0;
+         if (right->getConstantInt(divisor) && divisor!=0 && divisor!=-1)
+         {
+            left->genCode(compiler, sJitTemp0, etInt);
+            compiler->move(sJitTemp1.as(jtInt), divisor);
+            compiler->divmod();
+            compiler->convert(sJitTemp1, etInt, inDest, destType);
+            return;
+         }
+
          // Integer modulo with a real division instead of two int->double
          // conversions plus a native fmod call.  Divisors 0 and -1 bail to
          // the double path (division traps: by zero, and INT_MIN % -1).
@@ -8436,6 +9470,49 @@ struct OpMod : public BinOp
          JitTemp leftRightVal(compiler,etFloat, sizeof(Float)*2 );
          compiler->convert(leftVal, etInt, leftRightVal, etFloat);
          compiler->convert(rightVal, etInt, leftRightVal + sizeof(Float), etFloat);
+         compiler->add(sJitArg0, leftRightVal.getReg(), leftRightVal.offset );
+         compiler->callNative((void *)double_mod, sJitArg0 );
+         compiler->convert(leftRightVal,etFloat,inDest,destType);
+
+         compiler->comeFrom(done);
+      }
+      else if (isIntOrObject(left->getType()) && isIntOrObject(right->getType()))
+      {
+         // A Dynamic holding an Int box and an Int, or two such Dynamics: the Int
+         //  remainder above, which is what fmod gives for them, with the sign of
+         //  the dividend on a 0. Other Dynamics, and divisors 0 and -1, take fmod
+         ExprType leftType = left->getType();
+         ExprType rightType = right->getType();
+         JitTemp leftVal(compiler, leftType);
+         left->genCode(compiler, leftVal, leftType);
+         JitTemp rightVal(compiler, rightType);
+         right->genCode(compiler, rightVal, rightType);
+
+         std::vector<JumpId> general;
+         genIntOperand(compiler, leftVal, leftType, sJitTemp2, general, general);
+         genIntOperand(compiler, rightVal, rightType, sJitTemp1, general, general);
+         compiler->add(sJitTemp0.as(jtInt), sJitTemp1.as(jtInt), (int)1);
+         general.push_back( compiler->compare(cmpI_LESS_EQUAL, sJitTemp0.as(jtInt), (int)1, 0) );
+         compiler->move(sJitTemp0.as(jtInt), sJitTemp2.as(jtInt));
+         compiler->divmod();
+         if (destType==etInt)
+            compiler->move(inDest.as(jtInt), sJitTemp1.as(jtInt));
+         else
+         {
+            compiler->convert(sJitTemp1.as(jtInt), etInt, sJitTempF0, etFloat);
+            JumpId notZero = compiler->compare(cmpI_NOT_ZERO, sJitTemp1.as(jtInt), (int)0, 0);
+            JumpId notNegative = compiler->compare(cmpI_SIG_GREATER_EQUAL, sJitTemp2.as(jtInt), (int)0, 0);
+            compiler->negate(sJitTempF0, sJitTempF0);
+            compiler->comeFrom(notZero);
+            compiler->comeFrom(notNegative);
+            compiler->convert(sJitTempF0, etFloat, inDest, destType);
+         }
+         JumpId done = compiler->jump();
+
+         jumpsHere(compiler, general);
+         JitTemp leftRightVal(compiler,etFloat, sizeof(Float)*2 );
+         compiler->convert(leftVal, leftType, leftRightVal, etFloat);
+         compiler->convert(rightVal, rightType, leftRightVal + sizeof(Float), etFloat);
          compiler->add(sJitArg0, leftRightVal.getReg(), leftRightVal.offset );
          compiler->callNative((void *)double_mod, sJitArg0 );
          compiler->convert(leftRightVal,etFloat,inDest,destType);
@@ -8468,6 +9545,8 @@ struct CrementExpr : public CppiaExpr
    const char *getName() HXCPP_OVERRIDE { return "CrementExpr"; }
    CppiaExpr *link(CppiaModule &inModule) HXCPP_OVERRIDE
    {
+      if (CppiaStackVar *local = readLocal(lvalue, inModule))
+         local->writes++;
       lvalue = lvalue->link(inModule);
       CppiaExpr *replace = lvalue->makeCrement( op );
       if (!replace)
@@ -8489,12 +9568,19 @@ struct OpCompareBase : public CppiaBoolExpr
    CppiaExpr *left;
    CppiaExpr *right;
    CompareType compareType;
+   #ifdef CPPIA_JIT
+   // Whether finding the right operand writes a local, for genOperands
+   bool rightWrites;
+   #endif
 
    OpCompareBase(CppiaStream &stream)
    {
       left = createCppiaExpr(stream);
       right = createCppiaExpr(stream);
       compareType = compDynamic;
+      #ifdef CPPIA_JIT
+      rightWrites = true;
+      #endif
    }
 
    const char *getName() HXCPP_OVERRIDE { return "OpCompare"; }
@@ -8585,6 +9671,55 @@ struct OpCompare : public OpCompareBase
       return compare.test( Dynamic(o0), Dynamic(o1) );
    }
 
+   // Two Ints, from Int boxes or not, compare as Ints, and Ints and Floats from
+   //  boxes or not compare as Floats, as hx::IsLess and the others compare them.
+   //  Anything else takes dynamicCompare, with the Ints and Floats boxed as before
+   JumpId genDynamicCompare(CppiaCompiler *compiler, bool inReverse, LabelId inLabel)
+   {
+      ExprType leftType = dynamicOperandType(left, true);
+      ExprType rightType = dynamicOperandType(right, true);
+      JitTemp lhs(compiler, leftType);
+      left->genCode(compiler, lhs, leftType);
+      JitTemp rhs(compiler, rightType);
+      right->genCode(compiler, rhs, rightType);
+
+      std::vector<JumpId> taken;
+      std::vector<JumpId> notTaken;
+      std::vector<JumpId> general;
+      if (leftType!=etFloat && rightType!=etFloat)
+      {
+         std::vector<JumpId> notInt;
+         genIntOperand(compiler, lhs, leftType, sJitTemp2, general, notInt);
+         genIntOperand(compiler, rhs, rightType, sJitTemp1, general, notInt);
+         taken.push_back( compiler->compare( (JitCompare)(inReverse ? COMPARE::reverse :COMPARE::compare),
+                                             sJitTemp2.as(jtInt), sJitTemp1.as(jtInt), inLabel ) );
+         notTaken.push_back( compiler->jump() );
+         jumpsHere(compiler, notInt);
+      }
+      genFloatOperand(compiler, lhs, leftType, sJitTempF1, general);
+      genFloatOperand(compiler, rhs, rightType, sJitTempF2, general);
+      taken.push_back( compiler->fcompare( (JitCompare)COMPARE::fcompare, sJitTempF1, sJitTempF2, inLabel, inReverse ) );
+      notTaken.push_back( compiler->jump() );
+
+      jumpsHere(compiler, general);
+      JitTemp leftObj(compiler, jtPointer);
+      JitTemp rightObj(compiler, jtPointer);
+      JitVal o0 = genBoxedOperand(compiler, lhs, leftType, leftObj);
+      JitVal o1 = genBoxedOperand(compiler, rhs, rightType, rightObj);
+      compiler->callNative( (void *)dynamicCompare, o0, o1 );
+      taken.push_back( compiler->compare( inReverse ? cmpI_EQUAL : cmpI_NOT_EQUAL, sJitReturnReg.as(jtInt), (int) 0, inLabel ) );
+
+      // Without a label to jump to, the jumps that are taken meet at one
+      if (!inLabel)
+      {
+         notTaken.push_back( compiler->jump() );
+         jumpsHere(compiler, taken);
+         taken.push_back( compiler->jump() );
+      }
+      jumpsHere(compiler, notTaken);
+      return taken.back();
+   }
+
 
    JumpId genCompare(CppiaCompiler *compiler,bool inReverse,LabelId inLabel) HXCPP_OVERRIDE
    {
@@ -8593,18 +9728,18 @@ struct OpCompare : public OpCompareBase
          case compInt:
          {
             JitTemp lhs(compiler,jtInt);
-            left->genCode(compiler, lhs, etInt);
-            right->genCode(compiler, sJitTemp0, etInt);
+            JitVal l, r;
+            genOperands(compiler, left, right, etInt, lhs, sJitTemp0.as(jtInt), sJitTemp0.as(jtInt), rightWrites, l, r);
             return compiler->compare( (JitCompare)(inReverse ? COMPARE::reverse :COMPARE::compare),
-                                       lhs, sJitTemp0.as(jtInt), inLabel );
+                                       l, r, inLabel );
          }
 
          case compFloat:
          {
             JitTemp lhs(compiler,jtFloat);
-            left->genCode(compiler, lhs, etFloat);
-            right->genCode(compiler, sJitTempF0, etFloat);
-            return compiler->fcompare( (JitCompare)COMPARE::fcompare, lhs, sJitTempF0, inLabel, inReverse );
+            JitVal l, r;
+            genOperands(compiler, left, right, etFloat, lhs, sJitTempF0, sJitTempF0, rightWrites, l, r);
+            return compiler->fcompare( (JitCompare)COMPARE::fcompare, l, r, inLabel, inReverse );
          }
 
          case compString:
@@ -8618,13 +9753,7 @@ struct OpCompare : public OpCompareBase
                                        sJitReturnReg, (int) 0, inLabel );
          }
          case compDynamic:
-         {
-            JitTemp lhs(compiler,jtPointer);
-            left->genCode(compiler, lhs, etObject);
-            right->genCode(compiler, sJitArg1, etObject);
-            compiler->callNative( (void *)dynamicCompare, lhs, sJitArg1.as(jtPointer) );
-            return compiler->compare( inReverse ? cmpI_EQUAL : cmpI_NOT_EQUAL, sJitReturnReg.as(jtInt), (int) 0, inLabel );
-         }
+            return genDynamicCompare(compiler, inReverse, inLabel);
 
 
          default:
@@ -8667,6 +9796,87 @@ DEFINE_COMPARE_OP(CompareNotEqual,hx::IsNotEq,0,0,0,0);
 #endif
 
 
+
+// The text of a __cppia_call_types resource: "1 <count> <type id>...", ASCII
+//  decimal numbers apart by white space. A format version, 1, the number of the
+//  module's CALLs, and each one's result type id, in the order they were written.
+//  False for anything else: another version, another count, a type the module
+//  does not have, or text that is not that
+static bool readCallTypes(const unsigned char *inData, int inLength, size_t inCalls,
+                          size_t inTypes, std::vector<int> &outIds)
+{
+   const unsigned char *p = inData;
+   const unsigned char *end = inData + (inLength>0 ? inLength : 0);
+   std::vector<int> values;
+   while(true)
+   {
+      while(p<end && (*p==' ' || *p=='\t' || *p=='\r' || *p=='\n'))
+         p++;
+      if (p==end)
+         break;
+      if (*p<'0' || *p>'9' || values.size()>=inCalls+2)
+         return false;
+      int value = 0;
+      while(p<end && *p>='0' && *p<='9')
+      {
+         if (value>(0x7fffffff-9)/10)
+            return false;
+         value = value*10 + (*p++ - '0');
+      }
+      values.push_back(value);
+   }
+   if (values.size()!=inCalls+2 || values[0]!=1 || (size_t)values[1]!=inCalls)
+      return false;
+   for(size_t i=2;i<values.size();i++)
+      if ((size_t)values[i]>=inTypes)
+         return false;
+   outIds.assign(values.begin()+2, values.end());
+   return true;
+}
+
+void applyCallTypes(CppiaModule &inModule)
+{
+   std::vector<CppiaExpr *> calls;
+   calls.swap(inModule.closureCalls);
+   for(size_t r=0;r<inModule.resources.size();r++)
+   {
+      const hx::Resource &resource = inModule.resources[r];
+      if (!resource.mData || resource.mName!=HX_CSTRING("__cppia_call_types"))
+         continue;
+      std::vector<int> ids;
+      if (readCallTypes(resource.mData, resource.mDataLength, calls.size(), inModule.types.size(), ids))
+         for(size_t c=0;c<calls.size();c++)
+            ((Call *)calls[c])->resultTypeId = ids[c];
+      return;
+   }
+}
+
+// The function literal inVar always holds a closure of: a local declared with
+//  one and never written again, or a closure's copy of such a local that the
+//  closure never writes, as a closure has its own copy of each variable it uses.
+//  Null for any other: an argument, a variable declared otherwise or written
+//  again, a loop's or a catch's variable
+static ScriptCallable *literalOf(CppiaStackVar *inVar)
+{
+   while(inVar && inVar->captured)
+   {
+      if (inVar->writes!=0)
+         return 0;
+      inVar = inVar->captured;
+   }
+   return inVar && inVar->writes==1 ? inVar->literal : 0;
+}
+
+void resolveLocalCalls(CppiaModule &inModule)
+{
+   std::vector<CppiaModule::LocalCall> calls;
+   calls.swap(inModule.localCalls);
+   // The debugger can write any local
+   #if !defined(HXCPP_DEBUGGER) && !defined(HXCPP_STACK_SCRIPTABLE)
+   for(size_t c=0;c<calls.size();c++)
+      *calls[c].target = literalOf(calls[c].var);
+   #endif
+}
 
 CppiaExpr *createCppiaExpr(CppiaStream &stream)
 {

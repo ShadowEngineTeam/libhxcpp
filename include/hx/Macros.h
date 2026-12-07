@@ -397,15 +397,37 @@ void __hxcpp_lib_main() \
 #define HX_ARG_LIST25 inArg0,inArg1,inArg2,inArg3,inArg4,inArg5,inArg6,inArg7,inArg8,inArg9,inArg10,inArg11,inArg12,inArg13,inArg14,inArg15,inArg16,inArg17,inArg18,inArg19,inArg20,inArg21,inArg22,inArg23,inArg24
 #define HX_ARG_LIST26 inArg0,inArg1,inArg2,inArg3,inArg4,inArg5,inArg6,inArg7,inArg8,inArg9,inArg10,inArg11,inArg12,inArg13,inArg14,inArg15,inArg16,inArg17,inArg18,inArg19,inArg20,inArg21,inArg22,inArg23,inArg24,inArg25
 
+// In a scriptable host, a function of a class the Haxe compiler wrote no script
+//  functions for also gets a typed entry cppia can call (hx/ScriptCall.h)
+#ifdef HXCPP_SCRIPTABLE
+// Most functions register nothing, and -Wall would name each of them
+#if defined(__GNUC__) || defined(__clang__)
+#define HX_SCRIPT_CALL_UNUSED __attribute__((unused))
+#else
+#define HX_SCRIPT_CALL_UNUSED
+#endif
+// The first form is chosen only when the name is one function: an overloaded name,
+//  as the maps' set is, has no single address and gets no entry
+#define HX_SCRIPT_CALL_ENTRY(class,func) \
+template<typename T_> static auto __hx_call_pick_##class##func(int) \
+   ->  ::hx::ScriptCallRegister< T_, decltype(&T_::func), &T_::func >; \
+template<typename T_> static  ::hx::ScriptCallNone __hx_call_pick_##class##func(...); \
+HX_SCRIPT_CALL_UNUSED static decltype(__hx_call_pick_##class##func< class >(0)) __hx_call_##class##func(#func);
+#else
+#define HX_SCRIPT_CALL_ENTRY(class,func)
+#endif
+
 #define HX_DEFINE_DYNAMIC_FUNC0(class,func,ret) \
 static ::Dynamic __##class##func( ::hx::Object *inObj) \
 { \
       ret reinterpret_cast<class *>(inObj)->func(); return  ::Dynamic(); \
 }; \
+HX_SCRIPT_METHOD_ENTRY(class,func) \
  ::Dynamic class::func##_dyn() \
 {\
    return  ::hx::CreateMemberFunction0(#func,this,__##class##func); \
-}
+} \
+HX_SCRIPT_CALL_ENTRY(class,func)
 
 
 #define HX_DEFINE_DYNAMIC_FUNC(class,N,func,ret,array_list,dynamic_arg_list,arg_list) \
@@ -413,10 +435,12 @@ static ::Dynamic __##class##func( ::hx::Object *inObj, dynamic_arg_list) \
 { \
       ret reinterpret_cast<class *>(inObj)->func(arg_list); return  ::Dynamic(); \
 }; \
+HX_SCRIPT_METHOD_ENTRY(class,func) \
  ::Dynamic class::func##_dyn() \
 {\
    return  ::hx::CreateMemberFunction##N(#func,this,__##class##func); \
-}
+} \
+HX_SCRIPT_CALL_ENTRY(class,func)
 
 
 #define HX_DEFINE_DYNAMIC_FUNC_EXTRA(class,N,func,ret,array_list,dynamic_arg_list,arg_list) \
@@ -427,7 +451,8 @@ static ::Dynamic __##class##func( ::hx::Object *inObj, const ::Array< ::Dynamic>
  ::Dynamic class::func##_dyn() \
 {\
    return  ::hx::CreateMemberFunctionVar(#func,this,__##class##func,N); \
-}
+} \
+HX_SCRIPT_CALL_ENTRY(class,func)
 
 
 #define DELEGATE_0(ret,func) ret func() { return mDelegate->func(); }
@@ -586,10 +611,13 @@ static ::Dynamic __##class##func() \
 { \
       ret class::func(); return  ::Dynamic(); \
 }; \
+HX_SCRIPT_STATIC_STUB_PROBE(class,func) \
  ::Dynamic class::func##_dyn() \
 {\
+   HX_SCRIPT_STATIC_STUB(class,func,__##class##func) \
    return  ::hx::CreateStaticFunction0(#func,__##class##func); \
-}
+} \
+HX_SCRIPT_CALL_ENTRY(class,func)
 
 
 #define STATIC_HX_DEFINE_DYNAMIC_FUNC(class,N,func,ret,array_list,dynamic_arg_list,arg_list) \
@@ -597,10 +625,13 @@ static ::Dynamic __##class##func(dynamic_arg_list) \
 { \
       ret class::func(arg_list); return  ::Dynamic(); \
 }; \
+HX_SCRIPT_STATIC_STUB_PROBE(class,func) \
  ::Dynamic class::func##_dyn() \
 {\
+   HX_SCRIPT_STATIC_STUB(class,func,__##class##func) \
    return  ::hx::CreateStaticFunction##N(#func,__##class##func); \
-}
+} \
+HX_SCRIPT_CALL_ENTRY(class,func)
 
 
 #define STATIC_HX_DEFINE_DYNAMIC_FUNC_EXTRA(class,N,func,ret,array_list,dynamic_arg_list,arg_list) \
@@ -608,10 +639,13 @@ static ::Dynamic __##class##func(const ::Array< ::Dynamic> &inArgs) \
 { \
       ret class::func(array_list); return  ::Dynamic(); \
 }; \
+HX_SCRIPT_STATIC_STUB_PROBE(class,func) \
  ::Dynamic class::func##_dyn() \
 {\
+   HX_SCRIPT_STATIC_STUB(class,func,__##class##func) \
    return  ::hx::CreateStaticFunctionVar(#func,__##class##func,N); \
-}
+} \
+HX_SCRIPT_CALL_ENTRY(class,func)
 
 
 

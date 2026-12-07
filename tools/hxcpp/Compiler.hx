@@ -193,13 +193,17 @@ class Compiler
 						args.push('-std=c${inFile.mCStandard}');
 					}
 				}
+			// With no Objective-C or Objective-C++ standard of its own, a file
+			//  follows its C or C++ one
 			case ObjC:
-				if (inFile.mObjCStandard != null) {
-					args.push('-std=c${inFile.mObjCStandard}');
+				var standard = inFile.mObjCStandard != null ? inFile.mObjCStandard : inFile.mCStandard;
+				if (standard != null) {
+					args.push('-std=c${standard}');
 				}
 			case ObjCxx:
-				if (inFile.mObjCxxStandard != null) {
-					args.push('-std=c++${inFile.mObjCxxStandard}');
+				var standard = inFile.mObjCxxStandard != null ? inFile.mObjCxxStandard : inFile.mCxxStandard;
+				if (standard != null) {
+					args.push('-std=c++${standard}');
 				}
 			case Cxx:
 				if (inFile.mCxxStandard != null) {
@@ -387,6 +391,35 @@ class Compiler
 
    static public var printMutex = new Mutex();
 
+   // Whether the object in the cache at inName will do for inFile: not
+   //  older than the precompiled header compiled with it, nor than the source
+   //  in a group that respects timestamps
+   function cachedObjUsable(inName:String, inFile:File, pchTimeStamp:Null<Float>)
+   {
+      if (pchTimeStamp==null && !inFile.mGroup.mRespectTimestamp)
+         return true;
+      var time = FileSystem.stat(inName).mtime.getTime();
+      if (pchTimeStamp!=null && time<pchTimeStamp)
+         return false;
+      if (inFile.mGroup.mRespectTimestamp && time<FileSystem.stat(inFile.mDir + "/" + inFile.mName).mtime.getTime())
+         return false;
+      return true;
+   }
+
+   // Moves an object compiled for the cache under a name of this build's own
+   //  to its name. One there that will do was compiled from the same source
+   //  and flags by another build, and is kept
+   function putObjInPlace(inMade:String, inName:String, inFile:File, pchTimeStamp:Null<Float>)
+   {
+      if (inMade==inName)
+         return;
+      if (!CompileCache.putInPlace(inMade, inName, function() return cachedObjUsable(inName, inFile, pchTimeStamp), 30))
+      {
+         CompileCache.removeEntry(inMade);
+         Log.error("Could not replace \"" + inName + "\", which another build has open");
+      }
+   }
+
    public function compile(inFile:File,inTid:Int,headerFunc:Void->Void,pchTimeStamp:Null<Float>,inProgress:Null<Progress>)
    {
       var obj_name = getObjName(inFile);
@@ -412,25 +445,12 @@ class Compiler
             obj_name = cacheName;
          }
 
-         if (FileSystem.exists(cacheName))
+         if (FileSystem.exists(cacheName) && cachedObjUsable(cacheName, inFile, pchTimeStamp))
          {
-            var newer = true;
-            if (pchTimeStamp!=null || inFile.mGroup.mRespectTimestamp)
-            {
-               var time = FileSystem.stat(cacheName).mtime.getTime();
-
-               if (pchTimeStamp!=null)
-                  newer = time>=pchTimeStamp;
-               if (inFile.mGroup.mRespectTimestamp)
-                  newer = newer && time>= FileSystem.stat(inFile.mDir + "/" + inFile.mName).mtime.getTime();
-            }
-            if (newer)
-            {
-               //Log.info(""," copy cache for " + obj_name );
-               if (!useCacheInPlace)
-                  sys.io.File.copy(cacheName, obj_name);
-               found = true;
-            }
+            //Log.info(""," copy cache for " + obj_name );
+            if (!useCacheInPlace)
+               sys.io.File.copy(cacheName, obj_name);
+            found = true;
          }
       }
 
@@ -465,7 +485,11 @@ class Compiler
             out = "";
          }
 
-         args.push(out + obj_name);
+         // An object in the cache is compiled under a name of this build's
+         //  own and then moved to its name, as another build can compile the
+         //  same one at the same time, or link it while this one writes it
+         var made = cacheName!=null && useCacheInPlace ? CompileCache.getTempName(obj_name) : obj_name;
+         args.push(out + made);
 
          if (delayedFilename!=null)
            args.push(delayedFilename);
@@ -501,10 +525,14 @@ class Compiler
                   BuildTool.setThreadError(err);
                   try
                   {
-                     if (FileSystem.exists(obj_name))
-                        FileSystem.deleteFile(obj_name);
+                     if (FileSystem.exists(made))
+                        FileSystem.deleteFile(made);
                   }
                   catch(e:Dynamic) { }
+               }
+               else
+               {
+                  putObjInPlace(made, obj_name, inFile, pchTimeStamp);
                }
             }
          }
@@ -514,11 +542,12 @@ class Compiler
             cleanTmp(tmpFile);
             if (result!=0)
             {
-               if (FileSystem.exists(obj_name))
-                  FileSystem.deleteFile(obj_name);
+               if (FileSystem.exists(made))
+                  FileSystem.deleteFile(made);
                Tools.exit (result);
                //throw "Error : " + result + " - build cancelled";
             }
+            putObjInPlace(made, obj_name, inFile, pchTimeStamp);
          }
 
          if (!Log.verbose && (inTid < 0 || BuildTool.threadExitCode == 0))
@@ -685,9 +714,46 @@ class Compiler
          return inGroup.getPchDir(mObjDir);
 
       var args = getPchCompileFlags(inGroup);
-      var md5 = Md5.encode(args.join(" ") + inGroup.mPrecompiledHeader +
+      var header = inGroup.mPrecompiledHeader;
+      // The GCC fallback header includes the source by absolute path.
+      if (mPCH == "gcc")
+         header = FileSystem.fullPath(inGroup.mPrecompiledHeaderDir + "/" + header + ".h");
+      var md5 = Md5.encode(args.join(" ") + header +
                     inGroup.mDependHash + mCompilerVersion );
       return CompileCache.getPchDir(inGroup.getCacheProject(),md5);
+   }
+
+   // Clang keeps the date of each header in a precompiled header, and refuses
+   //  it once one differs, though the content is the same. The cache finds a
+   //  precompiled header by content, so a fresh clone, a branch switched and
+   //  back, or a restored CI cache stopped the next compile with "has been
+   //  modified since the precompiled header was built". The dates it was made
+   //  with are kept beside it, and it is made again when one differs, earlier
+   //  or later. Clang-cl's /Yu does the same; cl.exe and gcc do not check
+   function pchChecksDates()
+   {
+      return mPCH=="clang" || (mPCH=="msvc" && BuildTool.isMsvcLlvm());
+   }
+
+   // The precompiled header and every header the group depends on, which
+   //  for hxcpp.h is every header it includes (libhxcpp #469)
+   function getPchDates(inGroup:FileGroup)
+   {
+      var header = inGroup.mPrecompiledHeaderDir + "/" + inGroup.mPrecompiledHeader + ".h";
+      var paths = inGroup.mCacheDepends.indexOf(header)<0 ? [header].concat(inGroup.mCacheDepends) : inGroup.mCacheDepends;
+      var lines = new Array<String>();
+      for(path in paths)
+         lines.push( (FileSystem.exists(path) ? Std.string(FileSystem.stat(path).mtime.getTime()) : "missing") + " " + path );
+      return lines.join("\n");
+   }
+
+   static function readDates(inName:String):String
+   {
+      try {
+         if (FileSystem.exists(inName))
+            return sys.io.File.getContent(inName);
+      } catch(e:Dynamic) { }
+      return null;
    }
 
    public function precompile(inGroup:FileGroup, inReuseIfPossible:Bool)
@@ -704,50 +770,60 @@ class Compiler
 
       // Like objs/hxcpp.pch or objs/wx.gch
       var pch_name = dir + "/" + file + mPCHExt;
-
-      // gcc falls back to the plain header next to the .gch when it can't use it
-      if (mPCH == "gcc")
-         writePchForwarder(inGroup, dir, file);
+      // No obj needed for gcc
+      var obj = mPCH=="msvc" ? PathManager.combine(dir, file + mExt) : null;
+      var dates = inGroup.isCached() && pchChecksDates() ? getPchDates(inGroup) : null;
+      var forwarder = mPCH=="gcc" ? dir + "/" + file + ".h" : null;
+      var complete = function() return FileSystem.exists(pch_name) && (obj==null || FileSystem.exists(obj))
+         && (forwarder==null || FileSystem.exists(forwarder));
+      // One made when its headers had other dates is made again
+      var usable = function() return complete() && (dates==null || readDates(dir + "/" + file + ".dates")==dates);
       mPCHRebuilt = false;
 
       if (inGroup.isCached() || inReuseIfPossible)
       {
-          // No obj needed for gcc
-          var obj = mPCH=="msvc" ? PathManager.combine(dir, file + mExt) : null;
-          if (FileSystem.exists(pch_name) && (obj==null || FileSystem.exists(obj)) )
-             return obj;
+         if (usable())
+            return obj;
+         if (dates!=null && complete())
+            Log.v('Headers of $pch_name have other dates than when it was made');
       }
       mPCHRebuilt = true;
 
       args = args.concat( mPCHFlags );
 
-      //Log.info("", "Make pch dir " + dir );
-      PathManager.mkdir(dir);
+      // One in the cache is made in a directory of this build's own and moved
+      //  to its own whole: another build can make the same one at the same
+      //  time, and one compiled with it must find its object beside it
+      var made = inGroup.isCached() ? CompileCache.getTempName(dir) : dir;
+      var made_pch = made + "/" + file + mPCHExt;
+      //Log.info("", "Make pch dir " + made );
+      PathManager.mkdir(made);
+      if (mPCH == "gcc")
+         writePchForwarder(inGroup, made, file);
 
       if (mPCH == "msvc")
       {
          args.push( mPCHCreate + header + ".h" );
          if (!BuildTool.isMsvcLlvm()) {
-            var symbol = "link" + Md5.encode( PathManager.combine(dir, file + mExt) );
+            var symbol = "link" + Md5.encode( obj );
             args.push( "-Yl" + symbol  );
          }
 
          // Create a temp file for including ...
-         var tmp_cpp = dir + "/" + file + ".cpp";
+         var tmp_cpp = made + "/" + file + ".cpp";
          var outFile = sys.io.File.write(tmp_cpp,false);
          outFile.writeString("#include <" + header + ".h>\n");
          outFile.close();
 
          args.push( tmp_cpp );
-         args.push(mPCHFilename + pch_name);
-         args.push(mOutFlag + PathManager.combine(dir, file + mExt));
+         args.push(mPCHFilename + made_pch);
+         args.push(mOutFlag + PathManager.combine(made, file + mExt));
       }
       else
       {
          Log.info("", 'Creating PCH directory "$dir"');
-         PathManager.mkdir(dir);
          args.push( "-o" );
-         args.push(pch_name);
+         args.push(made_pch);
          args.push( inGroup.mPrecompiledHeaderDir + "/" + inGroup.mPrecompiledHeader + ".h" );
       }
 
@@ -755,11 +831,13 @@ class Compiler
       var result = ProcessManager.runCommand("", mExe, args);
       if (result!=0)
       {
+         if (made!=dir)
+            CompileCache.removeEntry(made);
          var goes = 10;
          for(attempt in 0...goes)
          {
             try {
-               if (FileSystem.exists(pch_name))
+               if (made==dir && FileSystem.exists(pch_name))
                   FileSystem.deleteFile(pch_name);
                break;
             }
@@ -772,6 +850,23 @@ class Compiler
          }
          Log.error("Could not create PCH");
          //throw "Error creating pch: " + result + " - build cancelled";
+      }
+
+      // The dates go into the directory made, so they move with the header.
+      //  Only one in the cache has them, and that is never made in place
+      if (dates!=null)
+      {
+         var datesName = made + "/" + file + ".dates";
+         try { sys.io.File.saveContent(datesName, dates); }
+         catch(e:Dynamic) { Log.v('Could not write $datesName: $e'); }
+      }
+
+      // A usable one there was made from the same header and flags by
+      //  another build, and is kept. One with other dates is replaced
+      if (made!=dir && !CompileCache.putInPlace(made, dir, usable, 30))
+      {
+         CompileCache.removeEntry(made);
+         Log.error('Could not replace the precompiled header in "$dir", which another build has open');
       }
 
       if (mPCH == "msvc")

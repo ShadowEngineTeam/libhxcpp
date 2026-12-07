@@ -87,6 +87,17 @@ HXCPP_EXTERN_CLASS_ATTRIBUTES int __hxcpp_irand(int inMax);
 // --- Casting/Converting ---------------------------------------------------------
 HXCPP_EXTERN_CLASS_ATTRIBUTES bool  __instanceof(const Dynamic &inValue, const Dynamic &inType);
 HXCPP_EXTERN_CLASS_ATTRIBUTES int   __int__(double x);
+namespace hx
+{
+// The Int a Float gives where it is taken as one through a Dynamic, a field or
+// a script, as Std.int gives it: truncated in the Int range, and past it by
+// __int__'s rule (0 for NaN, wrapped through 64 bits). A plain (int) is
+// undefined past the range, where x86 gives -2147483648 and arm64 saturates
+inline int DoubleToInt(double inValue)
+{
+   return inValue>=-2147483648.0 && inValue<2147483648.0 ? (int)inValue : __int__(inValue);
+}
+}
 HXCPP_EXTERN_CLASS_ATTRIBUTES bool  __hxcpp_same_closure(Dynamic &inF1,Dynamic &inF2);
 HXCPP_EXTERN_CLASS_ATTRIBUTES Dynamic __hxcpp_parse_int(const String &inString);
 HXCPP_EXTERN_CLASS_ATTRIBUTES double __hxcpp_parse_float(const String &inString);
@@ -971,6 +982,9 @@ Dynamic _hx_ssl_key_from_pem( String data, bool pub, String pass );
 Array<unsigned char> _hx_ssl_dgst_make( Array<unsigned char> buf, String alg );
 Array<unsigned char> _hx_ssl_dgst_sign( Array<unsigned char> buf, Dynamic hpkey, String alg );
 bool _hx_ssl_dgst_verify( Array<unsigned char> buf, Array<unsigned char> sign, Dynamic hpkey, String alg );
+Dynamic _hx_ssl_dgst_new(String alg);
+void _hx_ssl_dgst_update(Dynamic hdgst, Array<unsigned char> buf, int pos, int len);
+Array<unsigned char> _hx_ssl_dgst_finish(Dynamic hdgst);
 
 
 #endif
