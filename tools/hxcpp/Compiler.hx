@@ -250,6 +250,11 @@ class Compiler
       return name=="armasm64" || name=="armasm";
    }
 
+   static function isNasm(exe:String)
+   {
+      return exe.endsWith("nasm") || exe.endsWith("nasm.exe");
+   }
+
    public function getArgs(inFile:File)
    {
       var nvcc = inFile.isNvcc();
@@ -279,7 +284,8 @@ class Compiler
       }
       var allowPch = false;
 
-      if (asm)
+      // The toolchain's asm flags are for its own assembler (ml, ml64), and NASM refuses them
+      if (asm && !isNasm(inFile.getAsmExe(mAsmExe)))
          args = args.concat(mAsmFlags);
       else if (nvcc)
          args = args.concat(mNvccFlags);
@@ -427,7 +433,7 @@ class Compiler
       var nvcc = inFile.isNvcc();
       var asm = inFile.isAsm();
       var exe = asm ? inFile.getAsmExe(mAsmExe) : nvcc ? BuildTool.getNvcc() : mExe;
-      var nasm = asm && (exe.endsWith("nasm") || exe.endsWith("nasm.exe"));
+      var nasm = asm && isNasm(exe);
       var armasm = asm && isArmasm(exe);
       var masm = asm && !nasm && !armasm;
       var isRc =  mRcExe!=null && inFile.isResource();
