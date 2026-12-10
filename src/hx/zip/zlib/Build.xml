@@ -8,66 +8,7 @@
     <cache value="true" asLibrary="true" />
     <addTwice value="1" /> <!-- Linux can have issues with library ordering -->
 
-    <compilerflag value="-I${ZLIB_DIR}"/>
-
-    <compilerflag value="-DWITH_GZFILEOP" />
-    <compilerflag value="-DWITH_OPTIM" />
-
-    <section unless="isMsvc">
-
-      <compilerflag value="-DHAVE_UNISTD_H" />
-      <compilerflag value="-DHAVE_CPUID_GNU" unless="HXCPP_ARMV7 || HXCPP_ARM64 || emscripten" />
-      <compilerflag value="-DHAVE_ATTRIBUTE_ALIGNED" />
-      <compilerflag value="-DHAVE_BUILTIN_ASSUME_ALIGNED" />
-      <compilerflag value="-DHAVE_VISIBILITY_HIDDEN" />
-
-    </section>
-
-    <section if="isMsvc">
-
-      <compilerflag value="-D_CRT_SECURE_NO_DEPRECATE" />
-      <compilerflag value="-D_CRT_NONSTDC_NO_DEPRECATE" />
-
-      <section unless="HXCPP_ARM64">
-
-        <compilerflag value="-DHAVE_CPUID_MS"  />
-        <compilerflag value="-D__SSE__=1" />
-        <compilerflag value="-D__SSE2__=1" />
-
-      </section>
-
-    </section>
-
-    <section unless="HXCPP_ARM64 || HXCPP_ARMV7 || emscripten">
-
-      <compilerflag value="-DX86_FEATURES" />
-      <compilerflag value="-DX86_HAVE_XSAVE_INTRIN" unless="isMsvc" />
-      <compilerflag value="-DX86_SSE2" />
-      <compilerflag value="-DX86_SSSE3" />
-      <compilerflag value="-DX86_SSE41" />
-      <compilerflag value="-DX86_SSE42" />
-      <compilerflag value="-DX86_PCLMULQDQ_CRC" />
-      <compilerflag value="-DX86_AVX2" />
-
-    </section>
-
-    <section if="HXCPP_ARM64 || HXCPP_ARMV7">
-
-      <compilerflag value="-DARM_FEATURES" />
-      <compilerflag value="-DARM_NEON" />
-      <compilerflag value="-DARM_NEON_HASLD4" />
-
-      <section if="HXCPP_ARM64">
-
-        <compilerflag value="-DARM_CRC32" />
-        <compilerflag value="-DARM_CRC32_INTRIN" unless="isMsvc" />
-        <compilerflag value="-DHAVE_ARM_ACLE_H" unless="isMsvc" />
-        <compilerflag value="-DARM_NEON_DOTPROD" />
-        <compilerflag value="-DARM_PMULL_EOR3" />
-
-      </section>
-
-    </section>
+    <include name="${this_dir}/flags.xml" />
 
     <!-- HXCPP_LINK_NO_ZLIB may be set too late, so use filterout as well. -->
     <file name="${ZLIB_DIR}/adler32.c" filterout="HXCPP_LINK_NO_ZLIB" tags="" />
@@ -150,13 +91,32 @@
       <section if="HXCPP_ARM64">
 
         <file name="${ZLIB_DIR}/arch/arm/crc32_armv8.c" filterout="HXCPP_LINK_NO_ZLIB" tags="" />
-        <file name="${ZLIB_DIR}/arch/arm/adler32_neon_dotprod.c" filterout="HXCPP_LINK_NO_ZLIB" tags="" />
-        <file name="${ZLIB_DIR}/arch/arm/crc32_armv8_pmull_eor3.c" filterout="HXCPP_LINK_NO_ZLIB" tags="" />
 
       </section>
 
     </section>
 
+  </files>
+
+  <!-- Built with a higher -march, as zlib-ng's CMake does: GCC will not inline their intrinsics otherwise -->
+  <files id="zlib_sources_arm64_dotprod">
+    <cache value="true" asLibrary="true" />
+    <addTwice value="1" />
+
+    <include name="${this_dir}/flags.xml" />
+    <compilerflag value="-march=armv8.2-a+dotprod" unless="isMsvc" />
+
+    <file name="${ZLIB_DIR}/arch/arm/adler32_neon_dotprod.c" filterout="HXCPP_LINK_NO_ZLIB" tags="" />
+  </files>
+
+  <files id="zlib_sources_arm64_pmull_eor3">
+    <cache value="true" asLibrary="true" />
+    <addTwice value="1" />
+
+    <include name="${this_dir}/flags.xml" />
+    <compilerflag value="-march=armv8.2-a+crc+crypto+sha3" unless="isMsvc" />
+
+    <file name="${ZLIB_DIR}/arch/arm/crc32_armv8_pmull_eor3.c" filterout="HXCPP_LINK_NO_ZLIB" tags="" />
   </files>
 
   <files id="hxcpp_zlib_impl" >
@@ -181,6 +141,8 @@
   <target id="haxe">
     <files id="hxcpp_zlib_impl" />
     <files id="zlib_sources" unless="HXCPP_LINK_NO_ZLIB"/>
+    <files id="zlib_sources_arm64_dotprod" if="HXCPP_ARM64" unless="HXCPP_LINK_NO_ZLIB"/>
+    <files id="zlib_sources_arm64_pmull_eor3" if="HXCPP_ARM64" unless="HXCPP_LINK_NO_ZLIB"/>
   </target>
 
 </xml>
