@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <mutex>
+#include <string>
 
 namespace hx
 {
@@ -48,6 +49,8 @@ ScriptCallable::ScriptCallable(CppiaStream &stream)
    compiled = 0;
    ownsCompiled = false;
    lazy = false;
+   jitFailed = false;
+   argsEnd = sizeof(void *);
    jitCaptureMoveList = sNoCaptureMoves;
    runEntries.store(0, std::memory_order_relaxed);
    #endif
@@ -82,6 +85,8 @@ ScriptCallable::ScriptCallable(CppiaExpr *inBody) : CppiaDynamicExpr(inBody)
    compiled = 0;
    ownsCompiled = false;
    lazy = false;
+   jitFailed = false;
+   argsEnd = sizeof(void *);
    jitCaptureMoveList = sNoCaptureMoves;
    runEntries.store(0, std::memory_order_relaxed);
    #endif
@@ -164,6 +169,8 @@ ScriptCallable::ScriptCallable(CppiaModule &inModule,ScriptNamedFunction *inFunc
    compiled = inFunction->execute;
    ownsCompiled = false;
    lazy = false;
+   jitFailed = false;
+   argsEnd = sizeof(void *);
    jitCaptureMoveList = sNoCaptureMoves;
    runEntries.store(0, std::memory_order_relaxed);
    #endif
@@ -309,6 +316,12 @@ CppiaExpr *ScriptCallable::link(CppiaModule &inModule)
 
    stackSize = layout.size;
    inModule.layout = oldLayout;
+
+   #ifdef CPPIA_JIT
+   argsEnd = sizeof(void *);
+   for(int a=0;a<args.size();a++)
+      argsEnd += sTypeSize[args[a].argType];
+   #endif
 
    // A call passes an object as it is only where no array conversion is wanted
    std::string signature = "(";
@@ -952,36 +965,79 @@ void ScriptCallable::genPass(CppiaCompiler *compiler, bool inMeasure)
    #endif
 }
 
+static int sJitLog = -1;
+static const char *sJitOnly = 0;
+static const char *sJitSkip = 0;
+static bool jitLogEnabled()
+{
+   if (sJitLog<0)
+   {
+      sJitOnly = getenv("HXCPP_CPPIA_JIT_ONLY");
+      sJitSkip = getenv("HXCPP_CPPIA_JIT_SKIP");
+      sJitLog = getenv("HXCPP_CPPIA_JIT_LOG") ? 1 : 0;
+   }
+   return sJitLog>0;
+}
+
+static bool jitFilteredOut(const char *inClass, const char *inFunction)
+{
+   jitLogEnabled();
+   if (!sJitOnly && !sJitSkip)
+      return false;
+   std::string name = std::string(inClass ? inClass : "") + "." + (inFunction ? inFunction : "");
+   if (sJitOnly && name.find(sJitOnly)==std::string::npos)
+      return true;
+   if (sJitSkip && name.find(sJitSkip)!=std::string::npos)
+      return true;
+   return false;
+}
+
+// Null where the JIT cannot compile the function
 CppiaFunc ScriptCallable::generate(const JitRunEntryPlan *inEntry)
 {
    CppiaCompiler *compiler = CppiaCompiler::create(stackSize);
-   if (inEntry)
-      compiler->setRunEntry(inEntry);
-   for(size_t i=0;i<jitLocals.size();i++)
-      compiler->declareLocal(jitLocals[i].stackPos, getJitType(jitLocals[i].type));
+   CppiaFunc code = 0;
+   try
+   {
+      if (inEntry)
+         compiler->setRunEntry(inEntry);
+      for(size_t i=0;i<jitLocals.size();i++)
+         compiler->declareLocal(jitLocals[i].stackPos, getJitType(jitLocals[i].type));
 
-   // The first pass measures the code and counts the uses of each local.
-   //  When the most used get registers, a second pass measures the code
-   //  with them in registers
-   genPass(compiler, true);
-   if (compiler->chooseLocalRegisters())
+      // The first pass measures the code and counts the uses of each local.
+      //  When the most used get registers, a second pass measures the code
+      //  with them in registers
       genPass(compiler, true);
+      if (compiler->chooseLocalRegisters())
+         genPass(compiler, true);
 
-   compiler->beginGeneration();
+      compiler->beginGeneration();
 
-   // The last pass does the job
-   genPass(compiler, false);
+      // The last pass does the job
+      genPass(compiler, false);
 
-   CppiaFunc code = compiler->finishGeneration();
+      code = compiler->finishGeneration();
+   }
+   catch(const char *error)
+   {
+      code = 0;
+      if (jitLogEnabled())
+         printf("cppia jit: %s.%s (%s:%d) stays interpreted: %s\n", className, functionName, filename, line, error);
+   }
    delete compiler;
    return code;
 }
 
 void ScriptCallable::compile()
 {
-   if (!compiled && body)
+   if (!compiled && body && !jitFailed)
    {
-      CppiaFunc code = generate(0);
+      CppiaFunc code = jitFilteredOut(className,functionName) ? 0 : generate(0);
+      if (!code)
+      {
+         jitFailed = true;
+         return;
+      }
       // Another thread can find the code through compiled as soon as it is set
       ownsCompiled = true;
       setCompiled(code);
@@ -994,6 +1050,8 @@ static std::mutex &sLazyCompileLock = *new std::mutex();
 
 void ScriptCallable::compileLazy()
 {
+   if (jitFailed)
+      return;
    hx::EnterGCFreeZone();
    sLazyCompileLock.lock();
    hx::ExitGCFreeZone();

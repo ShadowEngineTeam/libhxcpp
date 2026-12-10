@@ -111,7 +111,7 @@ CppiaStackVar *StackLayout::findVar(int inId)
 #ifdef CPPIA_JIT
 void CppiaExpr::genCode(CppiaCompiler *compiler, const JitVal &inDest,ExprType destType)
 {
-   compiler->trace(getName());
+   compiler->setError(getName());
 }
 
 JumpId CppiaExpr::genCompare(CppiaCompiler *compiler,bool inReverse,LabelId inLabel)
@@ -813,14 +813,29 @@ void genFunctionResult(CppiaCompiler *compiler,const JitVal &inDest, ExprType de
 }
 
 // Compiles a function the JIT left to its first call, then calls it as compiled
-// code calls one, with its frame in place
+// code calls one, with its frame in place. One the JIT cannot compile is
+// interpreted, with this and the arguments at ctx->frame
 static void SLJIT_FUNC callLazy(CppiaCtx *ctx, ScriptCallable *function)
 {
    TRY_NATIVE
    function->compileLazy();
    CATCH_NATIVE
-   if (!ctx->exception)
-      function->getCompiled()(ctx);
+   if (ctx->exception)
+      return;
+   if (CppiaFunc code = function->getCompiled())
+   {
+      code(ctx);
+      return;
+   }
+   unsigned char *frame = ctx->frame;
+   unsigned char *pointer = ctx->pointer;
+   ctx->pointer = frame + function->argsEnd;
+   TRY_NATIVE
+   function->runFunction(ctx);
+   CATCH_NATIVE
+   ctx->breakContReturn = 0;
+   ctx->frame = frame;
+   ctx->pointer = pointer;
 }
 
 // Calls the compiled code in inCode, or when that is null, compiles the function in
@@ -863,9 +878,10 @@ void genFunctionCall(ScriptCallable *function, CppiaCompiler *compiler,
       }
       else
       {
-         // Compiled later
+         // Compiled later, or interpreted where the JIT cannot compile it
          compiler->move( sJitTemp1, JitVal((void *)&function->compiled) );
-         compiler->call( sJitTemp1.star(), sJitCtx );
+         compiler->move( sJitTemp1, sJitTemp1.star() );
+         genLazyCall(compiler, sJitTemp1, JitVal((void *)function));
       }
       compiler->setMaxPointer();
 
@@ -904,8 +920,9 @@ struct CallFunExpr : public CppiaExpr
       //function = (ScriptCallable *)function->link(inModule);
       if (thisExpr)
          thisExpr = thisExpr->link(inModule);
-      returnType = inModule.types[ function->returnTypeId ]->expressionType;
-      isBoolReturn = inModule.types[ function->returnTypeId ]->haxeClass==ClassOf<bool>();
+      CppiaModule &owner = function->data ? *function->data : inModule;
+      returnType = owner.types[ function->returnTypeId ]->expressionType;
+      isBoolReturn = owner.types[ function->returnTypeId ]->haxeClass==ClassOf<bool>();
       return this;
    }
 
@@ -1755,8 +1772,12 @@ static void *SLJIT_FUNC runCreateInstance(CppiaCtx *ctx, CppiaClassInfo *info,  
 
 static void *SLJIT_FUNC allocHaxe(CppiaCtx *inCtx, CppiaClassInfo *inInfo )
 {
+   // Throws when the class was unloaded.
+   TRY_NATIVE
    Expressions empty;
    return inInfo->createInstance(inCtx,empty,false);
+   CATCH_NATIVE
+   return 0;
 }
 
 #endif
@@ -1921,13 +1942,13 @@ struct NewExpr : public CppiaDynamicExpr
          CppiaClassInfo *info = type->cppiaClass;
          // return info->createInstance(ctx,args);
 
-         #ifdef HXCPP_GC_NURSERY
-         if (info->dynamicFunctions.size()==0)
+         #if defined(HXCPP_GC_NURSERY) && !defined(HXCPP_TELEMETRY) && !defined(HXCPP_GC_CHECK_POINTER)
+         if (info->dynamicFunctions.size()==0 && (size_t)(info->haxeBase->mDataOffset + info->extraData) < 4096)
          {
             int size = info->haxeBase->mDataOffset + info->extraData;
             // sJitCtx = alloc
             // sJitReturnReg = alloc->spaceFirst - will be the result if all goes well
-            compiler->move(sJitReturnReg, sJitCtx.star(jtPointer, offsetof(hx::StackContext,spaceFirst) ) );
+            compiler->move(sJitReturnReg.as(jtPointer), sJitCtx.star(jtPointer, offsetof(hx::StackContext,spaceFirst) ) );
 
             #ifdef HXCPP_ALIGN_ALLOC
             // As ImmixAllocator::alloc: skip 4 bytes to align the object, which the nursery scan expects
@@ -1938,10 +1959,11 @@ struct NewExpr : public CppiaDynamicExpr
             // sJitTemp1 = end = spaceFirst + size + sizeof(int)
             compiler->add(sJitTemp1.as(jtPointer), sJitReturnReg.as(jtPointer), (int)(size + sizeof(int) ) );
 
-            JumpId inRange = compiler->compare(cmpP_LESS_EQUAL, sJitTemp1, sJitCtx.star(jtPointer, offsetof(hx::StackContext,spaceOversize) ) );
+            JumpId inRange = compiler->compare(cmpP_LESS_EQUAL, sJitTemp1.as(jtPointer), sJitCtx.star(jtPointer, offsetof(hx::StackContext,spaceOversize) ) );
 
             // Not in range ...
                compiler->callNative((void *)allocHaxe, sJitCtx, (void *)info );
+               compiler->checkException();
 
                JumpId allocCallDone = compiler->jump();
             // In range
@@ -1968,6 +1990,7 @@ struct NewExpr : public CppiaDynamicExpr
          #endif
          {
             compiler->callNative((void *)allocHaxe, sJitCtx, (void *)info );
+            compiler->checkException();
          }
 
          // Result is in sJitReturnReg
@@ -2695,13 +2718,9 @@ static void SLJIT_FUNC fixReturnType( hx::CppiaCtx *inCtx, int actualType)
 // compiled first under the lazy JIT when it has none yet
 static void genVTableCall(CppiaCompiler *compiler)
 {
-   if (gLazyJit)
-   {
-      compiler->move( sJitTemp2.as(jtPointer), sJitTemp1.star(jtPointer, offsetof(ScriptCallable,compiled)) );
-      genLazyCall(compiler, sJitTemp2, sJitTemp1.as(jtPointer));
-   }
-   else
-      compiler->call(sJitTemp1.star(jtPointer, offsetof(ScriptCallable,compiled)),sJitCtx );
+   // Null code is also a function the JIT could not compile, which is interpreted
+   compiler->move( sJitTemp2.as(jtPointer), sJitTemp1.star(jtPointer, offsetof(ScriptCallable,compiled)) );
+   genLazyCall(compiler, sJitTemp2, sJitTemp1.as(jtPointer));
 }
 #endif
 
@@ -5015,8 +5034,7 @@ void genSetter(CppiaCompiler *compiler, const JitVal &ioValue, ExprType exprType
       case aoUShr: genBitOpSet(compiler, bitOpUSR, ioValue, exprType, inExpr); break;
 
       default:
-         inExpr->genCode(compiler, sJitTemp2, etInt);
-         CPPIALOG("Gen setter %d\n", inOp);
+         compiler->setError("Unknown assign op");
    }
 }
 #endif
@@ -5331,7 +5349,7 @@ struct MemReferenceSetter : public CppiaExpr
             else
             {
                compiler->move( sJitTemp2,  JitVal( (void *)pointer ) );
-               compiler->move( tmpVal, sJitTemp2.star( targetType, offset ) );
+               compiler->move( tmpVal, sJitTemp2.star(targetType) );
                genSetter(compiler, tmpVal, getType(), op, value);
             }
 

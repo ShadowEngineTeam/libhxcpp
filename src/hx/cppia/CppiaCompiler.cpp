@@ -1199,9 +1199,15 @@ public:
             }
             break;
 
+         case jtAny:
+            if (inDest.position==jposRegister && inSrc.position==jposRegister)
+            {
+               emit_op1(SLJIT_MOV_P, inDest, inSrc);
+               break;
+            }
+            // fallthrough
          case jtVoid:
          case jtUnknown:
-         case jtAny:
             setError("Bad move target");
       }
    }

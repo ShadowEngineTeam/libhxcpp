@@ -322,6 +322,10 @@ struct ScriptCallable : public CppiaDynamicExpr
    bool ownsCompiled;
    // Compiled when it is first called rather than when its module loads
    bool lazy;
+   // The JIT could not compile it, so it stays interpreted
+   bool jitFailed;
+   // Where this and the arguments end in its frame
+   int argsEnd;
    #endif
 
    #ifdef HXCPP_STACK_SCRIPTABLE
