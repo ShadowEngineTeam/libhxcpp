@@ -91,6 +91,8 @@
       <section if="HXCPP_ARM64">
 
         <file name="${ZLIB_DIR}/arch/arm/crc32_armv8.c" filterout="HXCPP_LINK_NO_ZLIB" tags="" />
+        <file name="${ZLIB_DIR}/arch/arm/adler32_neon_dotprod.c" filterout="HXCPP_LINK_NO_ZLIB" tags="" />
+        <file name="${ZLIB_DIR}/arch/arm/crc32_armv8_pmull_eor3.c" filterout="HXCPP_LINK_NO_ZLIB" tags="" />
 
       </section>
 
@@ -99,26 +101,6 @@
   </files>
 
   <!-- Built with a higher -march, as zlib-ng's CMake does: GCC will not inline their intrinsics otherwise -->
-  <files id="zlib_sources_arm64_dotprod">
-    <cache value="true" asLibrary="true" />
-    <addTwice value="1" />
-
-    <include name="${this_dir}/flags.xml" />
-    <compilerflag value="-march=armv8.2-a+dotprod" unless="isMsvc" />
-
-    <file name="${ZLIB_DIR}/arch/arm/adler32_neon_dotprod.c" filterout="HXCPP_LINK_NO_ZLIB" tags="" />
-  </files>
-
-  <files id="zlib_sources_arm64_pmull_eor3">
-    <cache value="true" asLibrary="true" />
-    <addTwice value="1" />
-
-    <include name="${this_dir}/flags.xml" />
-    <compilerflag value="-march=armv8.2-a+crc+crypto+sha3" unless="isMsvc" />
-
-    <file name="${ZLIB_DIR}/arch/arm/crc32_armv8_pmull_eor3.c" filterout="HXCPP_LINK_NO_ZLIB" tags="" />
-  </files>
-
   <files id="hxcpp_zlib_impl" >
     <options name="Options.txt" ifExists="Options.txt"/>
     <depend files="hxcpp-depends"/>
@@ -141,8 +123,6 @@
   <target id="haxe">
     <files id="hxcpp_zlib_impl" />
     <files id="zlib_sources" unless="HXCPP_LINK_NO_ZLIB"/>
-    <files id="zlib_sources_arm64_dotprod" if="HXCPP_ARM64" unless="HXCPP_LINK_NO_ZLIB"/>
-    <files id="zlib_sources_arm64_pmull_eor3" if="HXCPP_ARM64" unless="HXCPP_LINK_NO_ZLIB"/>
   </target>
 
 </xml>
