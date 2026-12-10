@@ -51,6 +51,7 @@
     <compilerflag value="-DARM_NEON" />
     <compilerflag value="-DARM_NEON_HASLD4" />
     <compilerflag name="-include" value="${this_dir}/arm.h" unless="isMsvc" />
+    <compilerflag value="-mfpu=neon" if="HXCPP_ARMV7" unless="isMsvc" />
 
     <section if="HXCPP_ARM64">
 
