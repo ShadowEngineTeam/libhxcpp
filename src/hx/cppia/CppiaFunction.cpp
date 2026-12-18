@@ -743,6 +743,23 @@ struct AutoFrame
 
 
 
+// Throws what compiled code left in ctx->exception. A throw in compiled code, and
+//  one a helper of it caught, set the exception stack, and each compiled function
+//  the exception has left added its call as it returned. So it goes on as a
+//  rethrow: hx::Throw would empty the stack here, and what catches the exception
+//  outside the script would find none of the script's calls. One that set no
+//  stack, as a C++ exception that is not Haxe's, starts it here
+static void throwPendingException(CppiaCtx *ctx)
+{
+   Dynamic caught = fromPendingException(ctx->exception);
+   ctx->exception = nullptr;
+   #ifdef HXCPP_STACK_TRACE
+   if (ctx->mIsUnwindingException)
+      HX_STACK_DO_RETHROW(caught);
+   #endif
+   HX_STACK_DO_THROW(caught);
+}
+
 // Run the actual function
 void ScriptCallable::runFunction(CppiaCtx *ctx)
 {
@@ -763,11 +780,7 @@ void ScriptCallable::runFunction(CppiaCtx *ctx)
       //printf("Done.\n");
       }
       if (ctx->exception)
-      {
-         Dynamic caught = fromPendingException(ctx->exception);
-         ctx->exception = nullptr;
-         HX_STACK_DO_THROW(caught);
-      }
+         throwPendingException(ctx);
    }
    else
    #endif
@@ -818,11 +831,7 @@ void ScriptCallable::runFunctionClosure(CppiaCtx *ctx)
       //printf("Done.\n");
       }
       if (ctx->exception)
-      {
-         Dynamic caught = fromPendingException(ctx->exception);
-         ctx->exception = nullptr;
-         HX_STACK_DO_THROW(caught);
-      }
+         throwPendingException(ctx);
    }
    else
    #endif
@@ -1180,11 +1189,7 @@ public:
          code(ctx);
          }
          if (ctx->exception && inThrow)
-         {
-            Dynamic caught = fromPendingException(ctx->exception);
-            ctx->exception = nullptr;
-            HX_STACK_DO_THROW(caught);
-         }
+            throwPendingException(ctx);
          return;
       }
       #endif
@@ -1454,9 +1459,7 @@ public:
    // Throws what compiled code left in ctx->exception
    static CPPIA_NOINLINE void throwPending(CppiaCtx *ctx)
    {
-      Dynamic caught = fromPendingException(ctx->exception);
-      ctx->exception = nullptr;
-      HX_STACK_DO_THROW(caught);
+      throwPendingException(ctx);
    }
 
    // A run of typed calls (hx::TypedCallRun): what typedCall checks for its compiled
@@ -1760,9 +1763,13 @@ static CPPIA_INLINE hx::Object *boxFrameResult(ScriptCallable *function, const u
 }
 
 // The result a closure's compiled code left at ioResult, boxed there as __run
-//  boxes it, for a call that wants an object
-static void SLJIT_FUNC boxDirectResult(hx::Object *inClosure, unsigned char *ioResult)
+//  boxes it, for a call that wants an object. A closure that threw left no
+//  result, only what was in the slot before, which a String box would read as
+//  a String: the caller's check of the exception comes after this
+static void SLJIT_FUNC boxDirectResult(CppiaCtx *ctx, hx::Object *inClosure, unsigned char *ioResult)
 {
+   if (ctx->exception)
+      return;
    ScriptCallable *function = ((CppiaClosure *)inClosure)->function;
    if (function->returnType!=etObject)
       CppiaCtx::setSlot(ioResult, boxFrameResult(function, ioResult));
@@ -1957,8 +1964,9 @@ void genScriptClosureCall(CppiaCompiler *compiler, const JitVal &inClosure, int 
    compiler->call(code, sJitCtx);
    if (inBoxResult)
    {
-      compiler->add(sJitTemp1.as(jtPointer), sJitFrame.as(jtPointer), JitVal(inFramePos));
-      compiler->callNative((void *)boxDirectResult, inClosure, sJitTemp1.as(jtPointer));
+      // In the third argument's register, which taking the first two leaves alone
+      compiler->add(sJitTemp2.as(jtPointer), sJitFrame.as(jtPointer), JitVal(inFramePos));
+      compiler->callNative((void *)boxDirectResult, sJitCtx, inClosure, sJitTemp2.as(jtPointer));
    }
 }
 
@@ -1990,8 +1998,9 @@ void genKnownClosureCall(CppiaCompiler *compiler, const JitVal &inClosure, int i
    compiler->call(JitVal((void *)inFunction->getCompiled()), sJitCtx);
    if (inBoxResult)
    {
-      compiler->add(sJitTemp1.as(jtPointer), sJitFrame.as(jtPointer), JitVal(inFramePos));
-      compiler->callNative((void *)boxDirectResult, inClosure, sJitTemp1.as(jtPointer));
+      // In the third argument's register, which taking the first two leaves alone
+      compiler->add(sJitTemp2.as(jtPointer), sJitFrame.as(jtPointer), JitVal(inFramePos));
+      compiler->callNative((void *)boxDirectResult, sJitCtx, inClosure, sJitTemp2.as(jtPointer));
    }
 }
 #endif

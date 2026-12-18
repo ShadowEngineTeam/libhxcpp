@@ -2569,7 +2569,7 @@ static hx::Object *nullException = 0;
 // itself there too.
 void genNullReferenceExceptionCheck(CppiaCompiler *compiler, const JitVal &reg)
 {
-   #if defined(HXCPP_CHECK_POINTER) || defined(HXCPP_CATCH_SEGV)
+   #if defined(HXCPP_CPPIA_CHECK_POINTER) || defined(HXCPP_CATCH_SEGV)
    if (!nullException)
       nullException = (HX_CSTRING("Null Object Reference")).makePermanentObject();
 
@@ -3384,6 +3384,7 @@ struct FieldByName : public CppiaDynamicExpr
       if (object)
       {
          object->genCode(compiler, objTemp, etObject);
+         genNullReferenceExceptionCheck(compiler, objTemp);
          objSrc = objTemp;
       }
       else if (staticClass.mPtr)
@@ -5930,6 +5931,7 @@ struct VirtualArrayLength : public CppiaIntExpr
    void genCode(CppiaCompiler *compiler, const JitVal &inDest,ExprType destType) HXCPP_OVERRIDE
    {
       thisExpr->genCode(compiler,sJitTemp0,etObject);
+      genNullReferenceExceptionCheck(compiler, sJitTemp0);
       compiler->callNative((void *)getLen, sJitTemp0.as(jtPointer));
       compiler->convertReturnReg(etInt, inDest, destType);
    }
@@ -6120,6 +6122,8 @@ struct StringVal : public CppiaExprWithValue
    {
       return strVal;
    }
+   int runInt(CppiaCtx *ctx) HXCPP_OVERRIDE { return ValToInt(strVal); }
+   Float runFloat(CppiaCtx *ctx) HXCPP_OVERRIDE { return ValToFloat(strVal); }
    hx::Object *runObject(CppiaCtx *ctx) HXCPP_OVERRIDE
    {
       if (!value.mPtr)
@@ -6158,6 +6162,20 @@ struct StringVal : public CppiaExprWithValue
             {
                compiler->move(inDest.as(jtInt),JitVal(strVal.length));
                compiler->move(inDest.as(jtPointer)+StringOffset::Ptr,JitVal((void *)strVal.raw_ptr()));
+            }
+            break;
+
+         // Where a number is wanted, as only a Dynamic can make it: what the
+         //  interpreter gives, ValToInt and ValToFloat of the String
+         case etInt:
+            compiler->move(inDest.as(jtInt), JitVal(ValToInt(strVal)));
+            break;
+
+         case etFloat:
+            {
+               JitTemp str(compiler, jtString);
+               genCode(compiler, str, etString);
+               compiler->convert(str, etString, inDest, etFloat);
             }
             break;
 
@@ -6860,6 +6878,7 @@ struct DynamicArrayI : public CppiaDynamicExpr
    {
       JitTemp obj(compiler,jtPointer);
       object->genCode(compiler, obj, etObject);
+      genNullReferenceExceptionCheck(compiler, obj);
 
       if (crement==coNone && assign==aoNone)
       {
