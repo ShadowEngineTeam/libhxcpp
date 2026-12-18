@@ -87,14 +87,5 @@
 
 <section if="isMsvc">
    <setup name="msvc"/>
-
-   <section if="static_link" >
-      <set name="MSVC_LIB_VERSION" value="-${MSVC_VER}" if="MSVC_VER" />
-   </section>
-
-   <set name="LIBEXTRA" value="-19" if="MSVC_VER" />
-   <set name="LIBEXTRA" value="-arm64" if="HXCPP_ARM64" />
-   <set name="HX_LINK_SUFFIX" value="-19" if="MSVC_VER" />
-   <set name="HX_TARGET_SUFFIX" value="-19" if="MSVC_VER static_link" />
 </section>
 </xml>
