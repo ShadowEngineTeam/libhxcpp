@@ -24,6 +24,10 @@ class Progress
    /** How many lines of status area are on screen right now. */
    static var drawnLines = 0;
 
+   /** Rows of the terminal, or 0 when unknown, and when that was last read. */
+   static var terminalRows = 0;
+   static var terminalRowsTime = -1.0;
+
    public var current:Int;
    public var total:Int;
 
@@ -132,20 +136,56 @@ class Progress
       if (inLine != null)
          out += inLine + "\n";
 
-      var lines = [getBar()];
+      // The cursor cannot move above the top of the terminal, so a taller status area would not be
+      // erased and pile up. One row is for the cursor, below the status area.
+      var terminal = getTerminalRows();
+      var maxLines = terminal > 0 ? terminal - 1 : rows.length + 1;
+
+      var lines = maxLines > 0 ? [getBar()] : [];
       for (tid in rows)
       {
+         if (lines.length >= maxLines)
+            break;
          var worker = workers[tid];
          lines.push(worker == null ? "\x1b[2m> IDLE\x1b[0m" : "\x1b[1m>\x1b[0m " + colorPath(cut(worker, MAX_LINE - 2)));
       }
 
       // Ends with a newline so the cursor waits on its own line below the status area, as in Gradle
-      out += lines.join("\n") + "\n";
+      for (line in lines)
+         out += line + "\n";
       drawnLines = lines.length;
 
       Log.print(out);
       Sys.stdout().flush();
       Log.unlock();
+   }
+
+   /**
+      The height of the terminal, read again every second as it can be resized. It has to come from
+      the terminal itself: haxe runs hxcpp with its output in a pipe.
+   **/
+   static function getTerminalRows():Int
+   {
+      var now = Sys.time();
+      if (terminalRowsTime >= 0 && now - terminalRowsTime < 1)
+         return terminalRows;
+
+      terminalRows = 0;
+      try
+      {
+         // `mode con` lists the lines first, its labels are translated. `stty size` is "rows columns".
+         var process = Sys.systemName() == "Windows" ? new sys.io.Process("mode con")
+            : new sys.io.Process("sh", ["-c", "stty size < /dev/tty 2>/dev/null"]);
+         var output = process.stdout.readAll().toString();
+         process.close();
+         var number = ~/[0-9]+/;
+         if (number.match(output))
+            terminalRows = Std.parseInt(number.matched(0));
+      }
+      catch (e:Dynamic) {}
+
+      terminalRowsTime = Sys.time();
+      return terminalRows;
    }
 
    /** Moves back to the first line of the status area and clears everything below it. */
