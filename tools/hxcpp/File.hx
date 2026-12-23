@@ -26,6 +26,7 @@ class File
    public var mCxxStandard:Null<Int>;
    public var mObjCStandard:Null<Int>;
    public var mObjCxxStandard:Null<Int>;
+   var mIncludesRead:Bool;
    static public var mDependMutex = new Mutex();
 
    public function new(inName:String, inGroup:FileGroup)
@@ -42,6 +43,7 @@ class File
       mEmbedName = null;
       mScramble = null;
       mTags = null;
+      mIncludesRead = false;
    }
    
    inline public function getCacheProject() return mGroup.getCacheProject();
@@ -82,6 +84,35 @@ class File
       return "FILES(" + mDepends.join(",") + ")";
    }
 
+   // Adds as depends the headers the source includes that are found in
+   //  inIncludeDir, from its include lines. Read once a build, as a large
+   //  program's __boot__.cpp includes more than a thousand
+   public function dependOnIncludes(inIncludeDir:String)
+   {
+      if (mIncludesRead)
+         return;
+      mIncludesRead = true;
+      var source = mDir + mName;
+      if (!FileSystem.exists(source))
+         return;
+      var listed = new Map<String,Bool>();
+      for(depend in mDepends)
+         listed.set(depend, true);
+      var include = ~/^[ \t]*#[ \t]*include[ \t]*[<"]([^>"]+)[>"]/;
+      for(line in sys.io.File.getContent(source).split("\n"))
+      {
+         if (include.match(line))
+         {
+            var header = inIncludeDir + include.matched(1);
+            if (!listed.exists(header) && FileSystem.exists(header))
+            {
+               listed.set(header, true);
+               mDepends.push(header);
+            }
+         }
+      }
+   }
+
    public static function getFileHash(inName:String,localCache:Map<String,String>)
    {
       if (localCache==null)
@@ -119,7 +150,15 @@ class File
      }
    }
 
-   public function isOutOfDate(inObj:String, ?dependDebug:String->Void)
+   // What the object is compiled from, whose times it is compared with
+   public function getInputs():Array<String>
+   {
+      return mGroup.mNewestFiles.concat([mDir+mName]).concat(mDepends);
+   }
+
+   // inNamedByContent: the object is in the compile cache, named by what it
+   //  is compiled from, so one with an input's time is of that input
+   public function isOutOfDate(inObj:String, ?dependDebug:String->Void, inNamedByContent = false)
    {
       if (!FileSystem.exists(inObj))
       {
@@ -127,7 +166,9 @@ class File
       }
 
       var obj_stamp = FileSystem.stat(inObj).mtime.getTime();
-      if (mGroup.isOutOfDate(obj_stamp))
+      // Inputs with the object's time, which may have been written after it
+      var tied = inNamedByContent ? null : new Array<String>();
+      if (mGroup.isOutOfDate(obj_stamp, tied))
       {
          if (dependDebug!=null)
             dependDebug(mName + "  - whole group is out of date " + mGroup.getNewestFile() + " " + obj_stamp + " < " + mGroup.mNewest);
@@ -147,6 +188,8 @@ class File
             dependDebug(mName + ' - stamped $obj_stamp < $source_stamp');
          return true;
       }
+      if (obj_stamp == source_stamp && tied!=null)
+         tied.push(source_name);
       for(depend in mDepends)
       {
          if (!FileSystem.exists(depend))
@@ -161,6 +204,14 @@ class File
                dependDebug(mName + ' - depend $obj_stamp < $dependTime');
             return true;
          }
+         if (dependTime == obj_stamp && tied!=null)
+            tied.push(depend);
+      }
+      if (tied!=null && !SameSecond.holds(SameSecond.readObjRecord(inObj), tied))
+      {
+         if (dependDebug!=null)
+            dependDebug(mName + ' - not what its object was compiled from, with its time $obj_stamp: ' + tied.join(" "));
+         return true;
       }
       return false;
    }

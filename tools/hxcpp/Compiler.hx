@@ -442,6 +442,11 @@ class Compiler
 
       var found = false;
       var cacheName:String = null;
+      // An object outside the cache is named for its source alone, so it
+      //  keeps a record of the inputs with its time (SameSecond)
+      var recorded = !objInCache(inFile);
+      if (recorded)
+         SameSecond.forgetObjRecord(obj_name);
       if (mCompilerVersion!=null && inFile.mGroup.isCached())
       {
          cacheName = getHashedName(inFile, args);
@@ -455,7 +460,10 @@ class Compiler
          {
             //Log.info(""," copy cache for " + obj_name );
             if (!useCacheInPlace)
+            {
                sys.io.File.copy(cacheName, obj_name);
+               SameSecond.writeObjRecord(obj_name, inFile.getInputs());
+            }
             found = true;
          }
       }
@@ -539,6 +547,8 @@ class Compiler
                else
                {
                   putObjInPlace(made, obj_name, inFile, pchTimeStamp);
+                  if (recorded)
+                     SameSecond.writeObjRecord(obj_name, inFile.getInputs());
                }
             }
          }
@@ -554,6 +564,8 @@ class Compiler
                //throw "Error : " + result + " - build cancelled";
             }
             putObjInPlace(made, obj_name, inFile, pchTimeStamp);
+            if (recorded)
+               SameSecond.writeObjRecord(obj_name, inFile.getInputs());
          }
 
          if (!Log.verbose && (inTid < 0 || BuildTool.threadExitCode == 0))
@@ -656,9 +668,16 @@ class Compiler
       return ("<contents>" + args.join(" ") + " " + inFile.mGroup.getDependString() +  " " + mCompilerVersionString + " " + inFile.getDependString() );
    }
 
+   // An object in the cache, linked from there, is named by what it is
+   //  compiled from
+   public function objInCache(inFile:File)
+   {
+      return mCompilerVersion!=null && useCacheInPlace && inFile.mGroup.isCached();
+   }
+
    public function getCachedObjName(inFile:File)
    {
-      if (mCompilerVersion!=null && useCacheInPlace && inFile.mGroup.isCached())
+      if (objInCache(inFile))
       {
          //trace(inFile.mName + " " + inFile.getTags().split(",") + " " + getFlagStrings() + " " + getArgs(inFile));
          return getHashedName(inFile, getArgs(inFile));
