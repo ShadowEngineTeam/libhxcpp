@@ -448,11 +448,8 @@ class BuildTool
       for(group in target.mFileGroups)
          group.checkCaseCollisions();
 
-      // The app compiles its own code first, as only its link needs these
-      var subTargetsLast = inTarget=="haxe" && target.mBuildDir=="";
-      if (!subTargetsLast)
-         for(sub in target.mSubTargets)
-            buildTarget(sub,null);
+      for(sub in target.mSubTargets)
+         buildTarget(sub,null);
 
       var threadPool = BuildTool.sThreadPool;
 
@@ -818,10 +815,6 @@ class BuildTool
          linkAgain.push(runtimeAgain);
       for(lib in linkAgain)
          target.mLibs.push(lib);
-
-      if (subTargetsLast)
-         for(sub in target.mSubTargets)
-            buildTarget(sub,null);
 
       switch(target.mTool)
       {
