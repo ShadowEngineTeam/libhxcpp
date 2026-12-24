@@ -22,6 +22,13 @@ class CompileCache
       return inName.substr(0, inName.length - dotExt.length) + "." + inKind + "-" + tempTag + "-" + (tempCount++) + dotExt;
    }
 
+   // Whether a build made inPath, or the directory it is in, under a name of
+   //  its own and has yet to move it to its name
+   static function isBeingMade(inPath:String)
+   {
+      return ~/\.tmp-[0-9a-f]{8}-[0-9]+/.match(inPath);
+   }
+
    public static function tryRename(inFrom:String, inTo:String)
    {
       try
@@ -275,14 +282,26 @@ class CompileCache
    }
 
    // When a file in the cache was last used: its own dates, or the last record
-   //  that lists it
+   //  that lists it. No build uses a file by the temporary name it is made
+   //  under, so only writing one counts: a virus scan or a search index can
+   //  read one left behind
    static function lastUse(inUsed:Map<String,Float>, inProject:String, inDir:String, inFile:String, inInfo:sys.FileStat)
    {
+      if (isBeingMade(inDir + "/" + inFile))
+         return inInfo.mtime.getTime();
       var time = inInfo.atime==null ? inInfo.mtime.getTime() : Math.max(inInfo.atime.getTime(),inInfo.mtime.getTime());
       var recorded = recordedUse(inUsed, inProject, inDir, inFile);
       return recorded!=null ? Math.max(time, recorded) : time;
    }
 
+   // Trims the cache to what was used in the last inDays, or to the inMB used
+   //  last, or with neither removes everything.
+   // Other builds can use the cache meanwhile. One makes a directory, or finds
+   //  it there, before its compiler writes in it, so an empty directory can be
+   //  one a build is about to write to, and trimming removes none: the
+   //  compiler then failed to open its output (C1083). What a build is still
+   //  making is not trimmed to a size either, unless it was left behind a day
+   //  ago. Only removing everything, which has to be asked for, does both
    // inKeepRecent: what a target's last build used stays for a week, even over
    //  inMB. A program larger than the limit was otherwise compiled again by
    //  every build that trimmed, with nothing changed
@@ -295,7 +314,10 @@ class CompileCache
         var total = 0;
         var t0 = haxe.Timer.stamp();
         var tooOld = Date.now().getTime() - inDays * 24 * 3600 * 1000.0;
+        var abandoned = Date.now().getTime() - 24 * 3600 * 1000.0;
+        var removeAll = inDays<=0 && inMB<=0;
         var sizeKB:Float = 0;
+        var makingKB:Float = 0;
         var fileInfo = [];
         var records = [];
         var used = readUse(records);
@@ -316,7 +338,9 @@ class CompileCache
            for(dir in dirs)
            {
               var path = projDir + "/" + dir;
-              if(!FileSystem.isDirectory(path)) {
+              // Another build can move or remove what was listed at any time
+              var isDir = try FileSystem.isDirectory(path) catch(e:Dynamic) continue;
+              if(!isDir) {
                   FileSystem.deleteFile(path);
                   continue;
               }
@@ -325,7 +349,7 @@ class CompileCache
                  Log.warn('bad cache name "$dir" found - try manually clearing');
                  continue;
               }
-              var dirFiles = FileSystem.readDirectory(path);
+              var dirFiles = try FileSystem.readDirectory(path) catch(e:Dynamic) continue;
               var allDeleted = true;
               for(file in dirFiles)
               {
@@ -334,19 +358,22 @@ class CompileCache
                  var doDelete = true;
                  if (inDays>0)
                  {
-                    var info = FileSystem.stat(filename);
+                    var info = try FileSystem.stat(filename) catch(e:Dynamic) continue;
                     var time = lastUse(used, project, dir, file, info);
                     if (time>=tooOld)
                        doDelete = false;
                  }
                  else if (inMB>0)
                  {
-                    var info = FileSystem.stat(filename);
+                    var info = try FileSystem.stat(filename) catch(e:Dynamic) continue;
                     var time = lastUse(used, project, dir, file, info);
                     var recorded = recordedUse(used, project, dir, file);
                     var keep = inKeepRecent && recorded!=null && recorded>=recent;
-                    fileInfo.push( {filename:filename, time:time, size:info.size, keep:keep } );
                     sizeKB += info.size/1024;
+                    if (time<abandoned || !isBeingMade(dir + "/" + file))
+                       fileInfo.push( {filename:filename, time:time, size:info.size, keep:keep } );
+                    else
+                       makingKB += info.size/1024;
                     doDelete = false;
                  }
 
@@ -365,7 +392,7 @@ class CompileCache
                  else
                     allDeleted = false;
               }
-              if (allDeleted)
+              if (allDeleted && removeAll)
               {
                  try
                  {
@@ -379,7 +406,7 @@ class CompileCache
               else
                  projectHasDirs = true;
            }
-           if (!projectHasDirs)
+           if (!projectHasDirs && removeAll)
            {
               try
               {
@@ -399,7 +426,7 @@ class CompileCache
         {
            // newest first
            fileInfo.sort( function(a,b) return a.time > b.time ? -1 : 1 );
-           var keepKB:Float = inMB*1024;
+           var keepKB:Float = inMB*1024 - makingKB;
            for(info in fileInfo)
            {
               if (keepKB>0 || info.keep)
@@ -421,7 +448,7 @@ class CompileCache
               }
            }
         }
-        if (inDays<=0 && inMB<=0 && inProject==null)
+        if (removeAll && inProject==null)
            recordsBefore = Math.POSITIVE_INFINITY;
         if (recordsBefore!=null)
            for(record in records)
