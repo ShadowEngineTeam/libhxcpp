@@ -313,7 +313,7 @@ class BuildTool
       {
          var cacheSize = mDefines.exists("HXCPP_CACHE_MB") ? Std.parseInt( mDefines.get("HXCPP_CACHE_MB") ) : 1000;
          if (cacheSize!=null && cacheSize>0 && CompileCache.dueForTrim())
-            CompileCache.clear(0,cacheSize,false,null);
+            CompileCache.clear(0,cacheSize,false,null,true);
       }
 
       if (Log.verbose) Log.println ("");
@@ -585,8 +585,10 @@ class BuildTool
                // object was compiled against this very PCH, and refuses one
                // compiled against an earlier build of it, even an identical
                // one (C1382). So a rebuilt PCH takes the rest of the group
-               // with it.
-               if (mCompiler.mPCHRebuilt && pchCheckedAtLink())
+               // with it. One in the cache is made in a directory with a name of
+               // its own, which cl.exe puts in the symbol the objects compiled
+               // with it need, so any link refuses older objects (LNK2011).
+               if (mCompiler.mPCHRebuilt && (pchCheckedAtLink() || (useCache && mCompiler.needsPchObj() && !isMsvcLlvm())))
                {
                   var i = 0;
                   for(file in group.mFiles)

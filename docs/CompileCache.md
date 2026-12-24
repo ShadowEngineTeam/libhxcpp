@@ -39,7 +39,7 @@ The library goes in the cache, named by the objects in it and how it is linked. 
 
 
 ### Management
-When compiling normally, hxcpp will check the cache size and evict the least used files to maintain the specified cache size.
+When compiling normally, hxcpp will check the cache size and evict the least used files to maintain the specified cache size. Files used by a build in the last week are kept, even if they take the cache over that size.
 Object files in the cache are grouped into "projects" to make management easier, and the hxcpp build tool can be used to explicitly manage the object files.
 ```
  haxelib run hxcpp cache [command] [project]

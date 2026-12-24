@@ -263,19 +263,30 @@ class CompileCache
       return used;
    }
 
-   // When a file in the cache was last used: its own dates, or the last record
-   //  that lists it. A precompiled header's directory is recorded as a whole,
-   //  and its source's directory is used when it is
-   static function lastUse(inUsed:Map<String,Float>, inProject:String, inDir:String, inFile:String, inInfo:sys.FileStat)
+   // When a record last listed a file in the cache, or null. A precompiled
+   //  header's directory is recorded as a whole, and its source's directory is
+   //  used when it is
+   static function recordedUse(inUsed:Map<String,Float>, inProject:String, inDir:String, inFile:String):Null<Float>
    {
-      var time = inInfo.atime==null ? inInfo.mtime.getTime() : Math.max(inInfo.atime.getTime(),inInfo.mtime.getTime());
       var name = inProject + "/" + inDir + "/" + inFile;
       if (inDir.substr(0,3)=="pch")
          name = inProject + "/" + (StringTools.endsWith(inDir,PCH_SOURCE) ? inDir.substr(0,inDir.length-PCH_SOURCE.length) : inDir);
-      return inUsed.exists(name) ? Math.max(time, inUsed.get(name)) : time;
+      return inUsed.get(name);
    }
 
-   public static function clear(inDays:Int,inMB:Int,inLogInfo:Bool,inProject:String)
+   // When a file in the cache was last used: its own dates, or the last record
+   //  that lists it
+   static function lastUse(inUsed:Map<String,Float>, inProject:String, inDir:String, inFile:String, inInfo:sys.FileStat)
+   {
+      var time = inInfo.atime==null ? inInfo.mtime.getTime() : Math.max(inInfo.atime.getTime(),inInfo.mtime.getTime());
+      var recorded = recordedUse(inUsed, inProject, inDir, inFile);
+      return recorded!=null ? Math.max(time, recorded) : time;
+   }
+
+   // inKeepRecent: what a target's last build used stays for a week, even over
+   //  inMB. A program larger than the limit was otherwise compiled again by
+   //  every build that trimmed, with nothing changed
+   public static function clear(inDays:Int,inMB:Int,inLogInfo:Bool,inProject:String,inKeepRecent = false)
    {
       try
       {
@@ -288,6 +299,7 @@ class CompileCache
         var fileInfo = [];
         var records = [];
         var used = readUse(records);
+        var recent = Date.now().getTime() - 7 * 24 * 3600 * 1000.0;
 
         for(project in projects)
         {
@@ -331,7 +343,9 @@ class CompileCache
                  {
                     var info = FileSystem.stat(filename);
                     var time = lastUse(used, project, dir, file, info);
-                    fileInfo.push( {filename:filename, time:time, size:info.size } );
+                    var recorded = recordedUse(used, project, dir, file);
+                    var keep = inKeepRecent && recorded!=null && recorded>=recent;
+                    fileInfo.push( {filename:filename, time:time, size:info.size, keep:keep } );
                     sizeKB += info.size/1024;
                     doDelete = false;
                  }
@@ -388,18 +402,16 @@ class CompileCache
            var keepKB:Float = inMB*1024;
            for(info in fileInfo)
            {
-              if (keepKB>0)
-              {
-                 sizeKB -= info.size/1024;
+              if (keepKB>0 || info.keep)
                  keepKB -= info.size/1024;
-              }
               else
               {
                  if (recordsBefore==null && inProject==null)
-                    recordsBefore = info.time;
+                    recordsBefore = inKeepRecent ? Math.min(info.time, recent) : info.time;
                  try
                  {
                     FileSystem.deleteFile(info.filename);
+                    sizeKB -= info.size/1024;
                     deleted++;
                  }
                  catch(e:Dynamic)
