@@ -807,7 +807,7 @@ ExprType CppiaClassInfo::findFunctionType(CppiaModule &inModule, int inName)
 {
    for(int i=0;i<memberFunctions.size();i++)
       if (memberFunctions[i]->nameId==inName)
-         return inModule.types[ memberFunctions[i]->returnType ]->expressionType;
+         return inModule.types[ memberFunctions[i]->returnType ]->getReturnType();
    return etVoid;
 }
 

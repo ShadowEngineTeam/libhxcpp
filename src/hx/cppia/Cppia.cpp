@@ -853,6 +853,8 @@ void genFunctionResult(CppiaCompiler *compiler,const JitVal &inDest, ExprType de
 
          compiler->comeFrom(done);
       }
+      else if (returnType==etVoid)
+         compiler->returnNull( inDest, destType );
       else
       {
          compiler->convertResult( returnType, inDest, destType );
@@ -968,7 +970,7 @@ struct CallFunExpr : public CppiaExpr
       if (thisExpr)
          thisExpr = thisExpr->link(inModule);
       CppiaModule &owner = function->data ? *function->data : inModule;
-      returnType = owner.types[ function->returnTypeId ]->expressionType;
+      returnType = owner.types[ function->returnTypeId ]->getReturnType();
       isBoolReturn = owner.types[ function->returnTypeId ]->haxeClass==ClassOf<bool>();
       return this;
    }
@@ -2795,7 +2797,7 @@ struct CallMemberVTable : public CppiaExpr
       thisExpr = inThis;
       isInterfaceCall = inIsInterfaceCall;
       funcProto = inFuncProto;
-      returnType = funcProto->cppia.types[funcProto->returnType]->expressionType;
+      returnType = funcProto->cppia.types[funcProto->returnType]->getReturnType();
       checkInterfaceReturnType = false;
 
       scriptVTableOffset = inScriptVTableOffset;

@@ -546,6 +546,9 @@ struct TypeData : public CppiaOwned<TypeData>
    hx::Class           haxeClass;
    CppiaClassInfo      *cppiaClass;
    ExprType            expressionType;
+   // As a function's return type. The compiler writes Void as "void", which is
+   //  etObject anywhere else, so that a Void argument or variable has a slot
+   ExprType            getReturnType() { return name==HX_CSTRING("void") ? etVoid : expressionType; }
    HaxeNativeClass     *haxeBase;
    HaxeNativeInterface *interfaceBase;
    bool                linked;

@@ -234,7 +234,7 @@ CppiaExpr *ScriptCallable::link(CppiaModule &inModule)
    //  module may not have
    if (returnTypeId<0 || returnTypeId>=(int)inModule.types.size())
       throw "Bad type id";
-   returnType = inModule.types[ returnTypeId ]->expressionType;
+   returnType = inModule.types[ returnTypeId ]->getReturnType();
    isBoolReturn = inModule.types[ returnTypeId ]->haxeClass==ClassOf<bool>();
    layout.returnType = returnType;
 
