@@ -1755,6 +1755,10 @@ Dynamic CppiaClassInfo::getStaticValue(const String &inName,hx::PropertyAccess  
          return var.getStaticValue();
    }
 
+   for(int i=0;i<enumConstructors.size();i++)
+      if (enumConstructors[i]->name==inName)
+         return enumConstructors[i]->value;
+
    printf("Get static field not found (%s) %s\n", name.c_str(),inName.out_str());
    return null();
 }
@@ -1780,6 +1784,10 @@ bool CppiaClassInfo::hasStaticValue(const String &inName)
       if (var.name==inName)
          return true;
    }
+
+   for(int i=0;i<enumConstructors.size();i++)
+      if (enumConstructors[i]->name==inName)
+         return true;
 
    return false;
 }
