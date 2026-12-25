@@ -281,6 +281,21 @@ class CompileCache
       return inUsed.get(name);
    }
 
+   // An MSVC object links only with the precompiled header it was compiled
+   //  with (Compiler.needsItsPch), and its name ends with that header's
+   //  directory. So a header counts as used whenever one of its objects is,
+   //  and is not trimmed before them
+   static function addPchUse(ioUsed:Map<String,Float>, inProject:String, inDir:String, inFile:String, inTime:Float)
+   {
+      var at = inFile.indexOf("-pch");
+      if (inDir.length!=2 || at<0)
+         return;
+      // As getPchDir names it
+      var name = inProject + "/" + inFile.substr(at+1, 11);
+      if (!ioUsed.exists(name) || ioUsed.get(name)<inTime)
+         ioUsed.set(name, inTime);
+   }
+
    // When a file in the cache was last used: its own dates, or the last record
    //  that lists it. No build uses a file by the temporary name it is made
    //  under, so only writing one counts: a virus scan or a search index can
@@ -292,6 +307,20 @@ class CompileCache
       var time = inInfo.atime==null ? inInfo.mtime.getTime() : Math.max(inInfo.atime.getTime(),inInfo.mtime.getTime());
       var recorded = recordedUse(inUsed, inProject, inDir, inFile);
       return recorded!=null ? Math.max(time, recorded) : time;
+   }
+
+   static function tryDelete(inFilename:String)
+   {
+      try
+      {
+         FileSystem.deleteFile(inFilename);
+         return true;
+      }
+      catch(e:Dynamic)
+      {
+         Log.warn('Could not delete $inFilename');
+      }
+      return false;
    }
 
    // Trims the cache to what was used in the last inDays, or to the inMB used
@@ -318,7 +347,7 @@ class CompileCache
         var removeAll = inDays<=0 && inMB<=0;
         var sizeKB:Float = 0;
         var makingKB:Float = 0;
-        var fileInfo = [];
+        var fileInfo:Array<{ project:String, dir:String, file:String, filename:String, info:sys.FileStat, time:Float, keep:Bool }> = [];
         var records = [];
         var used = readUse(records);
         var recent = Date.now().getTime() - 7 * 24 * 3600 * 1000.0;
@@ -355,42 +384,24 @@ class CompileCache
               {
                  total++;
                  var filename = path + "/" + file;
-                 var doDelete = true;
-                 if (inDays>0)
+                 if (removeAll)
                  {
-                    var info = try FileSystem.stat(filename) catch(e:Dynamic) continue;
-                    var time = lastUse(used, project, dir, file, info);
-                    if (time>=tooOld)
-                       doDelete = false;
-                 }
-                 else if (inMB>0)
-                 {
-                    var info = try FileSystem.stat(filename) catch(e:Dynamic) continue;
-                    var time = lastUse(used, project, dir, file, info);
-                    var recorded = recordedUse(used, project, dir, file);
-                    var keep = inKeepRecent && recorded!=null && recorded>=recent;
-                    sizeKB += info.size/1024;
-                    if (time<abandoned || !isBeingMade(dir + "/" + file))
-                       fileInfo.push( {filename:filename, time:time, size:info.size, keep:keep } );
-                    else
-                       makingKB += info.size/1024;
-                    doDelete = false;
-                 }
-
-                 if (doDelete)
-                 {
-                    try
-                    {
-                    FileSystem.deleteFile(filename);
-                    deleted++;
-                    }
-                    catch(e:Dynamic)
-                    {
-                       Log.warn('Could not delete $filename');
-                    }
+                    if (tryDelete(filename))
+                       deleted++;
                  }
                  else
+                 {
+                    var info = try FileSystem.stat(filename) catch(e:Dynamic) continue;
+                    var time = lastUse(used, project, dir, file, info);
+                    addPchUse(used, project, dir, file, time);
+                    var recorded = recordedUse(used, project, dir, file);
+                    sizeKB += info.size/1024;
+                    if (time<abandoned || !isBeingMade(dir + "/" + file))
+                       fileInfo.push( { project:project, dir:dir, file:file, filename:filename, info:info, time:time, keep:inKeepRecent && recorded!=null && recorded>=recent } );
+                    else
+                       makingKB += info.size/1024;
                     allDeleted = false;
+                 }
               }
               if (allDeleted && removeAll)
               {
@@ -419,31 +430,44 @@ class CompileCache
            }
         }
           
+        // A header's use is known once all its objects have been seen
+        for(info in fileInfo)
+           if (info.dir.substr(0,3)=="pch")
+           {
+              info.time = lastUse(used, info.project, info.dir, info.file, info.info);
+              var recorded = recordedUse(used, info.project, info.dir, info.file);
+              info.keep = inKeepRecent && recorded!=null && recorded>=recent;
+           }
+
         // A record older than every entry kept keeps nothing. Trimming one
         //  project leaves the records, which list others' entries too
         var recordsBefore:Null<Float> = inDays>0 ? tooOld : null;
-        if (inMB*1024<sizeKB)
+        if (inDays>0)
         {
-           // newest first
-           fileInfo.sort( function(a,b) return a.time > b.time ? -1 : 1 );
+           for(info in fileInfo)
+              if (info.time<tooOld && tryDelete(info.filename))
+                 deleted++;
+        }
+        else if (inMB*1024<sizeKB)
+        {
+           // Newest first, and a precompiled header before what was used when
+           //  it was, as its last object: where the size cuts off, no object
+           //  is left without its header
+           var order = function(dir:String) return dir.substr(0,3)=="pch" ? 0 : 1;
+           fileInfo.sort( function(a,b) return a.time!=b.time ? (a.time > b.time ? -1 : 1) : order(a.dir) - order(b.dir) );
            var keepKB:Float = inMB*1024 - makingKB;
            for(info in fileInfo)
            {
               if (keepKB>0 || info.keep)
-                 keepKB -= info.size/1024;
+                 keepKB -= info.info.size/1024;
               else
               {
                  if (recordsBefore==null && inProject==null)
                     recordsBefore = inKeepRecent ? Math.min(info.time, recent) : info.time;
-                 try
+                 if (tryDelete(info.filename))
                  {
-                    FileSystem.deleteFile(info.filename);
-                    sizeKB -= info.size/1024;
+                    sizeKB -= info.info.size/1024;
                     deleted++;
-                 }
-                 catch(e:Dynamic)
-                 {
-                   Log.warn('Could not delete ${info.filename}');
                  }
               }
            }
@@ -496,6 +520,11 @@ class CompileCache
            if(!FileSystem.isDirectory(projDir))
                continue;
            var dirs = FileSystem.readDirectory(projDir);
+           if (inDetails)
+              for(dir in dirs)
+                 if (dir.length==2 && FileSystem.isDirectory(projDir + "/" + dir))
+                    for(file in FileSystem.readDirectory(projDir + "/" + dir))
+                       addPchUse(used, project, dir, file, lastUse(used, project, dir, file, FileSystem.stat(projDir + "/" + dir + "/" + file)));
            for(dir in dirs)
            {
               var path = projDir + "/" + dir;

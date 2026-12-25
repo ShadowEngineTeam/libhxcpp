@@ -45,6 +45,8 @@ ScriptCallable::ScriptCallable(CppiaStream &stream)
    typedCallMatch = -1;
    hasDefaults = false;
    staticEntry = false;
+   // Until CppiaFunction::load finds it is the body of a class's function
+   isLocal = true;
    #ifdef CPPIA_JIT
    compiled = 0;
    ownsCompiled = false;
@@ -81,6 +83,7 @@ ScriptCallable::ScriptCallable(CppiaExpr *inBody) : CppiaDynamicExpr(inBody)
    body = inBody;
    data = 0;
    staticEntry = false;
+   isLocal = false;
    #ifdef CPPIA_JIT
    compiled = 0;
    ownsCompiled = false;
@@ -163,6 +166,7 @@ ScriptCallable::ScriptCallable(CppiaModule &inModule,ScriptNamedFunction *inFunc
    }
    body = new RelayExpr(inFunction->execute);
    staticEntry = false;
+   isLocal = false;
 
    #ifdef CPPIA_JIT
    // magically already compiled for us
@@ -1658,10 +1662,17 @@ public:
 #endif
    void *__GetHandle() const HXCPP_OVERRIDE { return *getThis(); }
 
+   // As compiled code compares them: a method taken as a value is equal to the
+   //  same method of the same object, each time one is made, and a local function
+   //  to itself alone. One place in the source makes a new local function each time
+   //  it runs, which can have captured other values, so its function and its this
+   //  do not tell two apart
    int __Compare(const hx::Object *inRHS) const HXCPP_OVERRIDE
    {
+      if (inRHS==this)
+         return 0;
       const CppiaClosure *other = dynamic_cast<const CppiaClosure *>(inRHS);
-      if (!other)
+      if (!other || function->isLocal)
          return -1;
       return (function==other->function && *getThis()==*other->getThis())? 0 : -1;
    }
@@ -2050,6 +2061,8 @@ void CppiaFunction::load(CppiaStream &stream,bool inExpectBody)
       //  class boots or an instance is made, so it cannot be abstract
       if (!funExpr && isDynamic)
          throw "Dynamic function is not a function";
+      if (funExpr)
+         funExpr->isLocal = false;
    }
    stream.module->creatingFunction = 0;
 }
