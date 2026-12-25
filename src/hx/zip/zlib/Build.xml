@@ -7,7 +7,7 @@
   <!-- Only the files with the tag may use these, as they are chosen for the CPU at run time -->
   <compiler>
     <flag value="-msse2" tag="sse2" unless="isMsvc" />
-    <flag value="-mxsave" tag="sse2" unless="isMsvc" />
+    <flag value="-mxsave" tag="sse2" unless="isMsvc || emscripten" />
     <flag value="-mssse3" tag="ssse3" unless="isMsvc" />
     <flag value="-msse4.1" tag="sse41" unless="isMsvc" />
     <flag value="-msse4.2" tag="sse42" unless="isMsvc" />
@@ -50,6 +50,16 @@
         <compilerflag value="-D__SSE2__=1" />
 
       </section>
+
+    </section>
+
+    <section if="emscripten">
+
+      <compilerflag value="-DDISABLE_RUNTIME_CPU_DETECTION" />
+      <compilerflag value="-DX86_FEATURES" />
+      <compilerflag value="-DX86_SSE2" />
+      <compilerflag value="-DX86_SSE41" />
+      <compilerflag value="-msse4.1" />
 
     </section>
 
@@ -110,7 +120,7 @@
     <file name="${ZLIB_DIR}/gzlib.c" filterout="HXCPP_LINK_NO_ZLIB" tags="" />
     <file name="${ZLIB_DIR}/gzread.c" filterout="HXCPP_LINK_NO_ZLIB" tags="" />
     <file name="${ZLIB_DIR}/gzwrite.c" filterout="HXCPP_LINK_NO_ZLIB" tags="" />
-    <file name="${ZLIB_DIR}/cpu_features.c" filterout="HXCPP_LINK_NO_ZLIB" tags="" />
+    <file name="${ZLIB_DIR}/cpu_features.c" filterout="HXCPP_LINK_NO_ZLIB" tags="" unless="emscripten" />
 
     <section>
 
@@ -123,22 +133,22 @@
 
     </section>
 
-    <section unless="HXCPP_ARM64 || HXCPP_ARMV7 || emscripten">
+    <section unless="HXCPP_ARM64 || HXCPP_ARMV7">
 
-      <file name="${ZLIB_DIR}/arch/x86/x86_features.c" filterout="HXCPP_LINK_NO_ZLIB" tags="sse2" />
+      <file name="${ZLIB_DIR}/arch/x86/x86_features.c" filterout="HXCPP_LINK_NO_ZLIB" tags="sse2" unless="emscripten" />
       <file name="${ZLIB_DIR}/arch/x86/chunkset_sse2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="sse2" />
       <file name="${ZLIB_DIR}/arch/x86/compare256_sse2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="sse2" />
       <file name="${ZLIB_DIR}/arch/x86/crc32_chorba_sse2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="sse2" />
       <file name="${ZLIB_DIR}/arch/x86/slide_hash_sse2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="sse2" />
-      <file name="${ZLIB_DIR}/arch/x86/adler32_ssse3.c" filterout="HXCPP_LINK_NO_ZLIB" tags="ssse3" />
-      <file name="${ZLIB_DIR}/arch/x86/chunkset_ssse3.c" filterout="HXCPP_LINK_NO_ZLIB" tags="ssse3" />
+      <file name="${ZLIB_DIR}/arch/x86/adler32_ssse3.c" filterout="HXCPP_LINK_NO_ZLIB" tags="ssse3" unless="emscripten" />
+      <file name="${ZLIB_DIR}/arch/x86/chunkset_ssse3.c" filterout="HXCPP_LINK_NO_ZLIB" tags="ssse3" unless="emscripten" />
       <file name="${ZLIB_DIR}/arch/x86/crc32_chorba_sse41.c" filterout="HXCPP_LINK_NO_ZLIB" tags="sse41" />
-      <file name="${ZLIB_DIR}/arch/x86/adler32_sse42.c" filterout="HXCPP_LINK_NO_ZLIB" tags="sse42" />
-      <file name="${ZLIB_DIR}/arch/x86/crc32_pclmulqdq.c" filterout="HXCPP_LINK_NO_ZLIB" tags="pclmul" />
-      <file name="${ZLIB_DIR}/arch/x86/adler32_avx2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="avx2" />
-      <file name="${ZLIB_DIR}/arch/x86/chunkset_avx2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="avx2" />
-      <file name="${ZLIB_DIR}/arch/x86/compare256_avx2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="avx2" />
-      <file name="${ZLIB_DIR}/arch/x86/slide_hash_avx2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="avx2" />
+      <file name="${ZLIB_DIR}/arch/x86/adler32_sse42.c" filterout="HXCPP_LINK_NO_ZLIB" tags="sse42" unless="emscripten" />
+      <file name="${ZLIB_DIR}/arch/x86/crc32_pclmulqdq.c" filterout="HXCPP_LINK_NO_ZLIB" tags="pclmul" unless="emscripten" />
+      <file name="${ZLIB_DIR}/arch/x86/adler32_avx2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="avx2" unless="emscripten" />
+      <file name="${ZLIB_DIR}/arch/x86/chunkset_avx2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="avx2" unless="emscripten" />
+      <file name="${ZLIB_DIR}/arch/x86/compare256_avx2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="avx2" unless="emscripten" />
+      <file name="${ZLIB_DIR}/arch/x86/slide_hash_avx2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="avx2" unless="emscripten" />
 
     </section>
 

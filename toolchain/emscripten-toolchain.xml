@@ -122,6 +122,9 @@
   <flag value="-DEMSCRIPTEN"/>
   <flag value="-sWASM_WORKERS=1" if="HXCPP_WASM_WORKERS" />
   <flag value="-pthread" if="HXCPP_WASM_PTHREADS" />
+  <flag value="-msimd128" />
+  <!-- It can keep Haxe pointers in a vector over a call, where spill-pointers does not save them for the GC -->
+  <cppflag value="-fno-slp-vectorize" />
   <flag value="-DHXCPP_JS_PRIME" if="HXCPP_JS_PRIME" />
   <flag value="-DHXCPP_BIG_ENDIAN" if="HXCPP_BIG_ENDIAN"/>
   <flag value="-Wno-overflow" />
