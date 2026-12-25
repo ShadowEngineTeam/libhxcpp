@@ -61,11 +61,6 @@
   <include name="toolchain/common-defines.xml" />
   <flag value="-m32" unless="noM32"/>
   <flag value="-m64" if="HXCPP_M64" unless="noM64" />
-  <flag value="-march=x86-64-v3" if="HXCPP_M64" unless="HXCPP_ARM64 || HXCPP_ARMV7 || HXCPP_NO_ARCH_LEVEL" />
-  <flag value="-march=haswell" unless="HXCPP_M64 || HXCPP_ARM64 || HXCPP_ARMV7 || HXCPP_NO_ARCH_LEVEL" />
-  <flag value="-march=armv7-a" if="HXCPP_ARMV7" unless="HXCPP_NO_ARCH_LEVEL" />
-  <flag value="-mfpu=neon-vfpv4" if="HXCPP_ARMV7" unless="HXCPP_NO_ARCH_LEVEL" />
-  <flag value="-march=armv8-a" if="HXCPP_ARM64" unless="HXCPP_NO_ARCH_LEVEL" />
   <flag value="-I${HXCPP}/include"/>
   <objdir value="obj/linux${OBJEXT}/"/>
   <outflag value="-o"/>

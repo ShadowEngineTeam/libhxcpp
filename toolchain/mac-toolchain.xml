@@ -62,7 +62,6 @@
   <flag value="-Wno-profile-instr-unprofiled" if="HXCPP_PGO_USE HXCPP_PGO_CLANG"/>
   <flag value="-Wno-profile-instr-out-of-date" if="HXCPP_PGO_USE HXCPP_PGO_CLANG"/>
   <objdir value="obj/darwin${OBJEXT}/" />
-  <flag value="-march=x86-64-v3" unless="HXCPP_ARM64 || HXCPP_M32 || HXCPP_NO_ARCH_LEVEL" />
   <outflag value="-o"/>
   <ext value=".o"/>
   <getversion value="xcrun --sdk macosx${MACOSX_VER} clang++ -v" if="HXCPP_CLANG" />
