@@ -551,10 +551,14 @@ class BuildTool
          }
 
 
+         var argsRecord = group.mDependIncludes ? new ArgsRecord(PathManager.combine(mCompiler.mObjDir, group.mId + ".args")) : null;
+
          for(file in group.mFiles)
          {
             var obj_name = mCompiler.getCachedObjName(file);
             groupObjs.push(obj_name);
+            if (argsRecord!=null && !mCompiler.objInCache(file))
+               argsRecord.check(obj_name, [mCompiler.mExe].concat(mCompiler.getArgs(file)));
             var outOfDate = groupIsOutOfDate || file.isOutOfDate(obj_name, dependDebug, mCompiler.objInCache(file));
             if (outOfDate)
             {
@@ -564,6 +568,8 @@ class BuildTool
             }
             inList.push(outOfDate);
          }
+         if (argsRecord!=null)
+            argsRecord.save();
          var someCompiled = to_be_compiled.length > 0;
          if (someCompiled && isMsvc() && !isMsvcLlvm())
             warnLongPaths(to_be_compiled);
@@ -1155,6 +1161,9 @@ class BuildTool
 
       if (inTags!=null)
          group.mTags = inTags;
+
+      if (inXML.has.dependIncludes)
+         group.mDependIncludes = parseBool( substitute(inXML.att.dependIncludes) );
 
       if (mDefines.exists("HXCPP_C_STANDARD")) {
          defaultCStandard = Std.parseInt(mDefines.get("HXCPP_C_STANDARD"));

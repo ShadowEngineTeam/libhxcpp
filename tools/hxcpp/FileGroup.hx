@@ -24,6 +24,8 @@ class FileGroup
    public var mAddTwice:Bool;
    public var mSetImportDir:Bool;
    public var mUseCache:Bool;
+   // Its files depend on the headers they include (Includes), and on their compiler arguments (ArgsRecord)
+   public var mDependIncludes:Bool;
    public var mRespectTimestamp:Bool;
    public var mCacheProject:String;
    public var mTags:String;
@@ -60,6 +62,7 @@ class FileGroup
       mAddTwice = false;
       mSetImportDir = inSetImportDir;
       mUseCache = false;
+      mDependIncludes = false;
       mRespectTimestamp = false;
       mCacheProject = "";
       mNvcc = false;
@@ -323,6 +326,16 @@ class FileGroup
 
    public function preBuild()
    {
+      if (mDependIncludes)
+      {
+         var includes = new Includes(mCompilerFlags);
+         for(file in mFiles)
+         {
+            var listed = file.mDepends;
+            file.mDepends = listed.concat( includes.getAll(file.mDir + file.mName).filter(function(header) return listed.indexOf(header)<0) );
+         }
+      }
+
       for(hlsl in mHLSLs)
          hlsl.build();
 

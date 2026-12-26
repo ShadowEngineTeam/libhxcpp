@@ -12,6 +12,8 @@ import neko.vm.Mutex;
 class File
 {
    static var mFileHashes = new Map<String,String>();
+   // Many files can depend on the same header, whose time does not change during a build
+   static var mDependTimes = new Map<String,Float>();
    public var mName:String;
    public var mDir:String;
    public var mDependHash:String;
@@ -192,12 +194,17 @@ class File
          tied.push(source_name);
       for(depend in mDepends)
       {
-         if (!FileSystem.exists(depend))
+         var dependTime = mDependTimes.get(depend);
+         if (dependTime==null)
          {
-            Log.error("Could not find dependency \"" + depend + "\" for \"" + mName + "\"");
-            //throw "Could not find dependency '" + depend + "' for '" + mName + "'";
+            if (!FileSystem.exists(depend))
+            {
+               Log.error("Could not find dependency \"" + depend + "\" for \"" + mName + "\"");
+               //throw "Could not find dependency '" + depend + "' for '" + mName + "'";
+            }
+            dependTime = FileSystem.stat(depend).mtime.getTime();
+            mDependTimes.set(depend, dependTime);
          }
-         var dependTime =  FileSystem.stat(depend).mtime.getTime();
          if (dependTime > obj_stamp )
          {
             if (dependDebug!=null)
