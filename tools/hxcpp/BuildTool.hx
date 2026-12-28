@@ -230,7 +230,8 @@ class BuildTool
          mDefines.set("MSVC18+","1");
       }
 
-      pickLinuxCompiler(mDefines);
+      if (mDefines.get("toolchain")=="linux" && !mDefines.exists("bsd"))
+         Setup.setup("linux",mDefines);
       Pgo.setup(mDefines);
 
       include("toolchain/finish-setup.xml", false);
@@ -1593,7 +1594,7 @@ class BuildTool
       return result;
    }
 
-   private static function getArch():String
+   public static function getArch():String
    {
       if (isWindows)
       {
@@ -2321,7 +2322,10 @@ class BuildTool
       {
          defines.set("windows_host","1");
          set64(defines,m64,arm64);
-         setLinuxCrossBuild(defines, m64, arm64, armv7);
+         defines.set("linux","linux");
+         defines.set("toolchain","linux");
+         defines.set("xcompile","1");
+         defines.set("BINDIR", arm64 ? "LinuxArm64" : armv7 ? "LinuxArm" : m64 ? "Linux64" : "Linux");
       }
       else if ( (new EReg("window","i")).match(os) )
       {
@@ -2430,7 +2434,10 @@ class BuildTool
          else if (defines.exists("linux"))
          {
             defines.set("mac_host","1");
-            setLinuxCrossBuild(defines, m64, arm64, armv7);
+            defines.set("linux","linux");
+            defines.set("toolchain","linux");
+            defines.set("xcompile","1");
+            defines.set("BINDIR", arm64 ? "LinuxArm64" : armv7 ? "LinuxArm" : m64 ? "Linux64" : "Linux");
          }
          else
          {
@@ -2440,21 +2447,6 @@ class BuildTool
             defines.set("BINDIR", arm64 ? "MacArm64" : m64 ? "Mac64":"Mac");
          }
       }
-   }
-
-   // Linux from Windows or macOS, built by clang against HXCPP_SYSROOT
-   function setLinuxCrossBuild(defines:Hash<String>, m64:Bool, arm64:Bool, armv7:Bool)
-   {
-      defines.set("linux","linux");
-      defines.set("toolchain","linux");
-      defines.set("xcompile","1");
-      if (arm64 || armv7)
-      {
-         defines.set("noM32","1");
-         defines.set("noM64","1");
-         defines.set(arm64 ? "HXCPP_ARM64" : "HXCPP_ARMV7","1");
-      }
-      defines.set("BINDIR", arm64 ? "LinuxArm64" : armv7 ? "LinuxArm" : m64 ? "Linux64" : "Linux");
    }
 
    function getBestAppleSdkVersion(defines:Hash<String>, platform:String, defineName:String)
@@ -2489,65 +2481,6 @@ class BuildTool
       }
    }
 
-
-   // Linux builds with clang when it is installed, otherwise gcc (HXCPP_GCC or CXX choose).
-   //  For another architecture or from another system, each gets its target's tools
-   function pickLinuxCompiler(defines:Hash<String>)
-   {
-      if (defines.get("toolchain")!="linux" || defines.exists("bsd"))
-         return;
-
-      var cross = defines.exists("xcompile");
-      if (cross && !defines.exists("HXCPP_SYSROOT"))
-         Log.error("Building for Linux from this system needs clang, lld, llvm and a Linux root folder: set HXCPP_SYSROOT to it");
-
-      var host = cross ? "" : getArch();
-      var target = defines.exists("HXCPP_ARM64") ? (host=="arm64" ? null : "aarch64-linux-gnu")
-         : defines.exists("HXCPP_ARMV7") ? "arm-linux-gnueabihf"
-         : defines.exists("HXCPP_M32") ? (host=="m32" ? null : "i686-linux-gnu")
-         : (host=="m64" || host=="m32" && !defines.exists("HXCPP_M64")) ? null : "x86_64-linux-gnu";
-
-      if (!defines.exists("CXX") && !defines.exists("HXCPP_GCC") && (cross || Pgo.isClang("clang++")))
-         defines.set("CXX","clang++");
-
-      var cxx = defines.get("CXX");
-      var clang = cross || cxx!=null && Pgo.isClang(cxx);
-      var tools = new Map<String,String>();
-
-      if (clang)
-      {
-         defines.set("HXCPP_CLANG","1");
-         if (target!=null)
-         {
-            if (cxx.indexOf("--target")<0)
-               defines.set("HXCPP_LINUX_TARGET", StringTools.replace(target,"arm-","armv7-"));
-            // LLVM's binutils read every architecture, otherwise take the target's
-            for(tool in ["ar","ranlib","strip"])
-            {
-               var name = cross || Pgo.isClang("llvm-"+tool,"LLVM") ? "llvm-"+tool
-                  : Pgo.isClang(target+"-"+tool,"GNU") ? target+"-"+tool : null;
-               if (name!=null)
-                  tools["HXCPP_"+tool.toUpperCase()] = name;
-            }
-         }
-         // ld.bfd only links for the host, and needs a plugin for clang's LTO objects
-         if (cross || (target!=null || defines.exists("HXCPP_OPTIMIZE_LINK")) && Pgo.isClang("ld.lld","LLD"))
-            tools["HXCPP_USE_LD"] = "lld";
-      }
-      else if (cxx==null && target!=null)
-      {
-         // x86 without a cross gcc keeps to g++ -m32 or -m64
-         if (Pgo.isClang(target+"-g++","Free Software"))
-            tools = ["CXX" => target+"-g++", "HXCPP_AR" => target+"-ar", "HXCPP_RANLIB" => target+"-ranlib",
-               "HXCPP_STRIP" => target+"-strip"];
-         else if (defines.exists("HXCPP_ARM64") || defines.exists("HXCPP_ARMV7"))
-            Log.error('Install $target-g++ or clang to build for this architecture');
-      }
-
-      for(name => tool in tools)
-         if (!defines.exists(name))
-            defines.set(name, tool);
-   }
 
    function setupAppleDirectories(defines:Hash<String>)
    {
