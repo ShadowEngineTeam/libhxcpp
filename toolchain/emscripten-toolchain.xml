@@ -180,7 +180,7 @@
 
   <flag name="-s" value="WASM=1" />
   <flag value="--Wno-limited-postlink-optimizations" unless="HXCPP_NO_GC_LINK" />
-  <flag name="-s" value="BINARYEN_EXTRA_PASSES='--spill-pointers'" unless="HXCPP_NO_GC_LINK" />
+  <flag name="-s" value="BINARYEN_EXTRA_PASSES='--spill-pointers,--one-caller-inline-max-function-size=20'" unless="HXCPP_NO_GC_LINK" />
   <flag value="--profiling-funcs" unless="HXCPP_NO_GC_LINK" />
   <section unless="HXCPP_LINK_NO_EXCEPTIONS" >
      <flag name="-s" value="DISABLE_EXCEPTION_CATCHING=0" if="HXCPP_NO_WASM_EXEPTIONS" />
@@ -247,7 +247,9 @@
 
   <flag name="-s" value="WASM=1" />
   <flag value="--Wno-limited-postlink-optimizations" unless="HXCPP_NO_GC_LINK" />
-  <flag name="-s" value="BINARYEN_EXTRA_PASSES='--spill-pointers'" unless="HXCPP_NO_GC_LINK" />
+  <!-- wasm-opt inlines a function with one caller whatever its size. That made functions of over 1MB, such as
+       __boot_all, which browsers used gigabytes of memory to compile, closing the tab -->
+  <flag name="-s" value="BINARYEN_EXTRA_PASSES='--spill-pointers,--one-caller-inline-max-function-size=20'" unless="HXCPP_NO_GC_LINK" />
   <flag value="--profiling-funcs" unless="HXCPP_NO_GC_LINK" />
   <section if="HXCPP_WASM_WORKERS" unless="HXCPP_NO_GC_LINK" >
      <flag value="--post-js" />
