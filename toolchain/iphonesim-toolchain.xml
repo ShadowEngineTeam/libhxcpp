@@ -10,11 +10,9 @@
 <include name="toolchain/gcc-toolchain.xml"/>
 <!--<path name="${DEVELOPER_DIR}/Platforms/iPhoneSimulator.platform/Developer/usr/bin" />-->
 
-<set name="OBJGCC" value="-gcc" if="HXCPP_GCC" />
 <set name="OBJDBG" value="-dbg" if="debug" />
 
 <compiler id="iPhoneSim" exe="g++" if="iphonesim">
-  <exe name="xcrun --sdk iphonesimulator${IPHONE_VER} g++" if="HXCPP_GCC" />
   <exe name="xcrun --sdk iphonesimulator${IPHONE_VER} clang++" />
   <flag value="-c"/>
   <!-- Removed for iOS 8 -->
@@ -61,9 +59,9 @@
   <flag value="-fobjc-arc" if="OBJC_ARC" />
   <flag value="-DOBJC_ARC" if="OBJC_ARC" />
   <flag value="-Wno-parentheses" />
-  <flag value="-Wno-null-dereference" unless="HXCPP_GCC"/>
+  <flag value="-Wno-null-dereference"/>
   <flag value="-Wno-unused-value" />
-  <flag value="-Wno-bool-conversion" unless="HXCPP_GCC"/>
+  <flag value="-Wno-bool-conversion"/>
   <include name="toolchain/common-defines.xml" />
   <flag value="-DHXCPP_BIG_ENDIAN" if="HXCPP_BIG_ENDIAN"/>
   <flag value="-I${HXCPP}/include"/>
@@ -77,11 +75,10 @@
 
   <outflag value="-o"/>
   <ext value=".o"/>
-  <objdir value="obj/iphonesim${OBJGCC}${OBJDBG}${ARCH}/" />
+  <objdir value="obj/iphonesim${OBJDBG}${ARCH}/" />
 </compiler>
 
 <linker id="dll" exe="g++" >
-  <exe name="xcrun --sdk iphonesimulator${IPHONE_VER} g++" if="HXCPP_GCC" />
   <exe name="xcrun --sdk iphonesimulator${IPHONE_VER} clang++" />
   <flag value="-dynamiclib"/>
   <flag value="-arch"/>

@@ -6,21 +6,6 @@
 <set name="CXX" value="c++" if="bsd" unless="CXX" />
 
 
-<section if="xcompile" >
-   <section if="HXCPP_M64">
-      <set name="CXX" value="${HXCPP_XLINUX64_CXX}" />
-      <set name="HXCPP_STRIP" value="${HXCPP_XLINUX64_STRIP}" />
-      <set name="HXCPP_AR" value="${HXCPP_XLINUX64_AR}" />
-      <set name="HXCPP_RANLIB" value="${HXCPP_XLINUX64_RANLIB}" />
-   </section>
-   <section unless="HXCPP_M64">
-      <set name="CXX" value="${HXCPP_XLINUX32_CXX}" />
-      <set name="HXCPP_STRIP" value="${HXCPP_XLINUX32_STRIP}" />
-      <set name="HXCPP_AR" value="${HXCPP_XLINUX32_AR}" />
-      <set name="HXCPP_RANLIB" value="${HXCPP_XLINUX32_RANLIB}" />
-   </section>
-</section>
-
 <include name="toolchain/gcc-toolchain.xml"/>
 <set name="noM32" value="1" if="HXCPP_NO_M32" />
 <set name="noM32" value="1" if="HXCPP_M64" />
@@ -30,6 +15,8 @@
 <unset name="HXCPP_M64" if="noM64" />
 
 <compiler id="linux" exe="g++" if="linux">
+  <flag value="--target=${HXCPP_LINUX_TARGET}" if="HXCPP_LINUX_TARGET"/>
+  <flag value="--sysroot=${HXCPP_SYSROOT}" if="HXCPP_SYSROOT"/>
   <exe name="${CXX}" if="CXX" />
   <flag value="-c"/>
   <flag value="-flto" if="HXCPP_OPTIMIZE_LINK" unless="debug || HXCPP_LTO_THIN"/>
@@ -57,6 +44,7 @@
   <flag value="-fsanitize=${HXCPP_SANITIZE}" if="HXCPP_SANITIZE"/>
   <flag value="-fno-omit-frame-pointer" if="HXCPP_SANITIZE"/>
   <flag value="-DHX_LINUX"/>
+  <flag value="-DHXCPP_CLANG" if="HXCPP_CLANG"/>
   <flag value="-DHXCPP_BIG_ENDIAN" if="HXCPP_BIG_ENDIAN"/>
   <include name="toolchain/common-defines.xml" />
   <flag value="-m32" unless="noM32"/>
@@ -68,6 +56,8 @@
 </compiler>
 
 <linker id="dll" exe="g++" if="linux">
+  <flag value="--target=${HXCPP_LINUX_TARGET}" if="HXCPP_LINUX_TARGET"/>
+  <flag value="--sysroot=${HXCPP_SYSROOT}" if="HXCPP_SYSROOT"/>
   <flag value="-flto" if="HXCPP_OPTIMIZE_LINK" unless="debug || HXCPP_LTO_THIN"/>
   <flag value="-flto=thin" if="HXCPP_LTO_THIN" unless="debug"/>
   <flag value="-fprofile-generate=${HXCPP_PGO_DIR}" if="HXCPP_PGO_GENERATE"/>
@@ -91,6 +81,8 @@
 </linker>
 
 <linker id="exe" exe="g++" if="linux">
+  <flag value="--target=${HXCPP_LINUX_TARGET}" if="HXCPP_LINUX_TARGET"/>
+  <flag value="--sysroot=${HXCPP_SYSROOT}" if="HXCPP_SYSROOT"/>
   <flag value="-flto" if="HXCPP_OPTIMIZE_LINK" unless="debug || HXCPP_LTO_THIN"/>
   <flag value="-flto=thin" if="HXCPP_LTO_THIN" unless="debug"/>
   <flag value="-fprofile-generate=${HXCPP_PGO_DIR}" if="HXCPP_PGO_GENERATE"/>

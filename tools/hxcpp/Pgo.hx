@@ -52,7 +52,7 @@ class Pgo
       else if (toolchain=="mac" && !defines.exists("xcompile"))
          family = "clang";
       else if (toolchain=="linux" && !defines.exists("xcompile"))
-         family = isClang() ? "clang" : "gcc";
+         family = defines.exists("HXCPP_CLANG") || isClang(defines.exists("CXX") ? defines.get("CXX") : (defines.exists("bsd") ? "c++" : "g++")) ? "clang" : "gcc";
       else if (toolchain=="android" || toolchain=="iphoneos" || toolchain=="iphonesim")
       {
          // Clang on a device: the program cannot write to the build machine, so it is told where
@@ -96,15 +96,14 @@ class Pgo
       active = true;
    }
 
-   // The compiler the Linux toolchain will run, as linux-toolchain.xml picks it
-   static function isClang()
+   // Whether the command runs and names clang (or inName) in its version
+   public static function isClang(cxx:String, inName:String = "clang")
    {
-      var cxx = defines.exists("CXX") ? defines.get("CXX") : (defines.exists("bsd") ? "c++" : "g++");
       var parts = cxx.split(" ");
       try
       {
          for(line in ProcessManager.readStdout(parts[0], parts.slice(1).concat(["--version"])))
-            if (line.indexOf("clang")>=0)
+            if (line.indexOf(inName)>=0)
                return true;
       }
       catch(e:Dynamic) { }

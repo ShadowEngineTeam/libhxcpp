@@ -13,14 +13,12 @@
 <include name="toolchain/gcc-toolchain.xml"/>
 <!--<path name="${DEVELOPER_DIR}/Platforms/iPhoneOS.platform/Developer/usr/bin" />-->
 
-<set name="OBJGCC" value="-gcc" if="HXCPP_GCC" />
 <set name="OBJDBG" value="-dbg" if="debug" />
 
 <set name="HXCPP_LTO_THIN" value="1" if="HXCPP_OPTIMIZE_LINK_INCREMENTAL"/>
 
 
 <compiler id="iPhoneOS" exe="g++" if="iphoneos">
-  <exe name="xcrun --sdk iphoneos${IPHONE_VER} g++" if="HXCPP_GCC" />
   <exe name="xcrun --sdk iphoneos${IPHONE_VER} clang++" />
   <flag value="-c"/>
   <!-- Removed for iOS 8 -->
@@ -39,21 +37,19 @@
   <flag value="apple-ios"/>
   <flag value="-isysroot"/>
   <flag value="${DEVELOPER_DIR}/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS${IPHONE_VER}.sdk"/>
-  <!-- <flag value="-miphoneos-version-min=3.0" if="HXCPP_GCC" unless="HXCPP_ARMV7" />
-  <flag value="-miphoneos-version-min=5.0" if="HXCPP_ARMV7" /> -->
   <flag value="-miphoneos-version-min=15.0" unless="HXCPP_IOS_MIN_VERSION" />
   <flag value="-miphoneos-version-min=${HXCPP_IOS_MIN_VERSION}" if="HXCPP_IOS_MIN_VERSION" />
   <flag value="-fobjc-arc" if="OBJC_ARC" />
   <flag value="-DOBJC_ARC" if="OBJC_ARC" />
   <flag value="-Wno-parentheses" />
-  <flag value="-Wno-null-dereference" unless="HXCPP_GCC"/>
+  <flag value="-Wno-null-dereference"/>
   <flag value="-Wno-unused-value" />
   <flag value="-Wno-overflow" />
   <flag value="-Wno-trigraphs"/>
   <cppflag value="-Wno-invalid-offsetof" />
   <cppflag value="-Wno-return-type-c-linkage" />
   <mmflag value="-Wno-return-type-c-linkage" />
-  <flag value="-Wno-bool-conversion" unless="HXCPP_GCC"/>
+  <flag value="-Wno-bool-conversion"/>
   <!-- Removed for iOS 8 -->
   <!-- <flag value="-fvisibility=hidden"/> -->
   <flag value="-fno-stack-protector"/>
@@ -78,12 +74,11 @@
 
   <outflag value="-o"/>
   <ext value=".o"/>
-  <objdir value="obj/iphoneos${OBJGCC}${OBJDBG}${ARCH}/" />
+  <objdir value="obj/iphoneos${OBJDBG}${ARCH}/" />
 </compiler>
 
 <linker id="dll" exe="g++" >
   <flag value="-fuse-ld=${HXCPP_USE_LD}" if="HXCPP_USE_LD"/>
-  <exe name="xcrun --sdk iphoneos${IPHONE_VER} g++" if="HXCPP_GCC" />
   <exe name="xcrun --sdk iphoneos${IPHONE_VER} clang++" />
   <flag value="-Wl,-cache_path_lto,/tmp" if="HXCPP_OPTIMIZE_LINK_INCREMENTAL" unless="debug"/>
   <flag value="-dynamiclib"/>
