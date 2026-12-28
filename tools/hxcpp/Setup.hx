@@ -465,7 +465,7 @@ class Setup
             }
          }
          // ld.bfd only links for the host, and needs a plugin for clang's LTO objects
-         if (cross || (target!=null || defines.exists("HXCPP_OPTIMIZE_LINK")) && Pgo.isClang("ld.lld","LLD"))
+         if (cross || (target!=null || defines.exists("HXCPP_OPTIMIZE_LINK") || defines.exists("HXCPP_LTO_THIN")) && Pgo.isClang("ld.lld","LLD"))
             tools["HXCPP_USE_LD"] = "lld";
       }
       else if (cxx==null && target!=null)
