@@ -24,6 +24,10 @@ int sgNativeNameSlotCount = 0;
 // Allocated once and never destroyed: a thread still running when the
 // process exits could otherwise use it after its destructor ran (#371)
 static std::mutex &sModuleLock = *new std::mutex();
+static std::mutex &sSlotLock = *new std::mutex();
+CppiaModule::InterfaceSlots &CppiaModule::interfaceSlots = *new CppiaModule::InterfaceSlots();
+int CppiaModule::nextInterfaceSlot = 0;
+
 static std::vector<CppiaModule *> &allModules()
 {
    static std::vector<CppiaModule *> *modules = new std::vector<CppiaModule *>();
@@ -130,16 +134,24 @@ CppiaModule::CppiaModule()
    creatingFunction = 0;
    owner = 0;
    released = false;
+   ready = false;
+   jitted = false;
+   usedModule = 0;
    scriptId = ++sScriptId;
    sLiveModules++;
    strings = Array_obj<String>::__new(0,0);
-   if (sgNativeNameSlotCount>0)
-      for(int i=2;i<sgNativeNameSlotCount;i++)
-         interfaceSlots[sgNativeNameSlots[i]] = i;
-   // The host's names take slots 2 to sgNativeNameSlotCount-1, so the script's
-   //  own start after them. Counting from the map's size gave the first of them
-   //  the host's last slot, and a class with both had two methods in it
-   nextInterfaceSlot = sgNativeNameSlotCount>2 ? sgNativeNameSlotCount : 1;
+   {
+      std::lock_guard<std::mutex> lock(sSlotLock);
+      if (!nextInterfaceSlot)
+      {
+         for(int i=2;i<sgNativeNameSlotCount;i++)
+            interfaceSlots[sgNativeNameSlots[i]] = i;
+         // The host's names take slots 2 to sgNativeNameSlotCount-1, so the scripts'
+         //  own start after them. Counting from the map's size gave the first of them
+         //  the host's last slot, and a class with both had two methods in it
+         nextInterfaceSlot = sgNativeNameSlotCount>2 ? sgNativeNameSlotCount : 1;
+      }
+   }
 
    std::lock_guard<std::mutex> lock(sModuleLock);
    allModules().push_back(this);
@@ -186,6 +198,16 @@ CppiaModule::~CppiaModule()
    for(size_t r=0;r<resources.size();r++)
       if (resources[r].mData)
          free((unsigned char *)resources[r].mData - 4);
+}
+
+void CppiaModule::useModule(CppiaModule &inOther)
+{
+   if (&inOther==this)
+      return;
+   if (!usedModule)
+      usedModule = &inOther;
+   else if (usedModule->jitted!=inOther.jitted)
+      throw "Uses classes of one module loaded with the JIT and one without";
 }
 
 void CppiaModule::link()
@@ -347,6 +369,7 @@ void CppiaModule::boot(CppiaCtx *ctx)
 
 int CppiaModule::getInterfaceSlot(const std::string &inName)
 {
+   std::lock_guard<std::mutex> lock(sSlotLock);
    InterfaceSlots::iterator it = interfaceSlots.find(inName);
    if (it==interfaceSlots.end())
    {
@@ -360,6 +383,7 @@ int CppiaModule::getInterfaceSlot(const std::string &inName)
 
 int CppiaModule::findInterfaceSlot(const std::string &inName)
 {
+   std::lock_guard<std::mutex> lock(sSlotLock);
    InterfaceSlots::iterator it = interfaceSlots.find(inName);
    if (it==interfaceSlots.end())
       return -1;
@@ -958,6 +982,9 @@ CppiaLoadedModule LoadCppia(const unsigned char *inData, int inDataLength)
    #else
    bool jit = false;
    #endif
+   if (cppiaPtr->usedModule)
+      jit = cppiaPtr->usedModule->jitted;
+   cppiaPtr->jitted = jit;
 
    if (jit)
    {
@@ -993,6 +1020,7 @@ CppiaLoadedModule LoadCppia(const unsigned char *inData, int inDataLength)
       hx::Throw(error);
    }
 
+   cppiaPtr->ready = true;
    cppiaPtr->registerDebugger();
 
    return loadedModule;

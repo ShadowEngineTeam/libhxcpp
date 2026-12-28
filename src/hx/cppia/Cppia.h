@@ -579,9 +579,11 @@ public:
    std::vector< CppiaExpr * >      markable;
    std::unordered_set<int>           allFileIds;
    typedef std::map< std::string, int > InterfaceSlots;
-   InterfaceSlots                  interfaceSlots;
+   // One table for every module, since a call from one can reach an object of another.
+   //  Used under sSlotLock
+   static InterfaceSlots           &interfaceSlots;
    // The slot the next name the host does not know gets
-   int                             nextInterfaceSlot;
+   static int                      nextInterfaceSlot;
 
    StackLayout                     *layout;
    CppiaClassInfo                  *linkingClass;
@@ -615,6 +617,15 @@ public:
    // The module's CppiaObject: what keeps it alive once released
    hx::Object                      *owner;
    bool                            released;
+
+   // Loaded without an error, so other modules can use its classes
+   bool                            ready;
+   // Its functions are compiled, now or when first called
+   bool                            jitted;
+   // The first module this one uses a class of. Code compiled for one is called
+   //  directly from the other, so both are compiled or neither is
+   CppiaModule                     *usedModule;
+   void useModule(CppiaModule &inOther);
 
    struct ArenaChunk { char *base; size_t size; size_t used; };
    std::vector<ArenaChunk>         arena;
@@ -770,6 +781,9 @@ struct CppiaVar : public CppiaOwned<CppiaVar>
    int              typeId;
    int              offset;
    String           name;
+   // The module it came with: a class has the variables of its super class, which
+   //  can be another module's
+   CppiaModule      *owner;
    FieldStorage     storeType;
    CppiaFunction    *dynamicFunction;
    ExprType         exprType;
@@ -794,6 +808,7 @@ struct CppiaVar : public CppiaOwned<CppiaVar>
    void clear();
    void load(CppiaStream &stream);
    inline ExprType getType() { return exprType; }
+   String getName();
    void linkVarTypes(CppiaModule &cppia);
    Dynamic getStaticValue();
    Dynamic setStaticValue(Dynamic inValue);
@@ -996,7 +1011,8 @@ public:
    int __GetType();
    int getEnumIndex(String inName);
    bool implementsInterface(CppiaClassInfo *inInterface);
-   ScriptCallable *findFunction(bool inStatic,int inId);
+   // The ids are inFrom's, the module of the code that looks, which can use another module's class
+   ScriptCallable *findFunction(bool inStatic,int inId,CppiaModule &inFrom);
    ScriptCallable *findInterfaceFunction(const std::string &inName);
    ScriptCallable *findFunction(bool inStatic, const String &inName);
    ScriptCallable *findFunction(FunctionMap &inMap,const String &inName);
@@ -1008,13 +1024,14 @@ public:
       { return findFunction(staticGetters,inName); }
    inline ScriptCallable *findStaticSetter(const String &inName)
       { return findFunction(staticSetters,inName); }
-   CppiaEnumConstructor *findEnum(int inFieldId);
+   CppiaEnumConstructor *findEnum(int inFieldId,CppiaModule &inFrom);
    // The most arguments any of an enum's constructors takes
    int mostEnumArgs();
    ExprType findFunctionType(CppiaModule &inModule, int inName);
-   CppiaFunction *findVTableFunction(int inId);
-   int findFunctionSlot(int inName);
-   CppiaVar *findVar(bool inStatic,int inId);
+   CppiaFunction *findVTableFunction(int inId,CppiaModule &inFrom);
+   int findFunctionSlot(int inName,CppiaModule &inFrom);
+   CppiaVar *findVar(bool inStatic,int inId,CppiaModule &inFrom);
+   int importType(TypeData *inType);
 
    void *getHaxeBaseVTable();
    int getScriptVTableOffset();

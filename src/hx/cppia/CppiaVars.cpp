@@ -52,6 +52,7 @@ CppiaVar::CppiaVar(bool inIsStatic) : isStatic(inIsStatic)
 CppiaVar::CppiaVar(CppiaFunction *inDynamicFunction)
 {
    clear();
+   owner = &inDynamicFunction->cppia;
    isStatic = inDynamicFunction->isStatic;
    dynamicFunction = inDynamicFunction;
    nameId = dynamicFunction->nameId;
@@ -65,7 +66,7 @@ void CppiaVar::clear()
    nameId = 0;
    typeId = 0;
    offset = 0;
-   type = 0;
+   owner = 0;
    objVal.mPtr = 0;
    intVal = 0;
    stringVal = String();
@@ -76,8 +77,14 @@ void CppiaVar::clear()
    init = 0;
 }
 
+String CppiaVar::getName()
+{
+   return owner->strings[nameId];
+}
+
 void CppiaVar::load(CppiaStream &stream)
 {
+   owner = stream.module;
    readAccess = getAccess(stream);
    writeAccess = getAccess(stream);
    isVirtual = stream.getBool();
@@ -173,6 +180,9 @@ CppiaExpr *CppiaVar::createAccess(CppiaExpr *inSrc)
 void CppiaVar::linkVarTypes(CppiaModule &cppia, int &ioOffset)
 {
    DBGLOG("linkVarTypes %p\n",dynamicFunction);
+   // Linked by its own module
+   if (owner!=&cppia)
+      return;
    if (dynamicFunction)
    {
       //dynamicFunction->linkTypes(cppia);
@@ -289,6 +299,9 @@ Dynamic CppiaVar::setValue(hx::Object *inThis, Dynamic inValue)
 
 void CppiaVar::link(CppiaModule &inModule)
 {
+   // Linked by its own module
+   if (owner!=&inModule)
+      return;
    if (dynamicFunction)
       dynamicFunction->link();
    type = inModule.types[typeId];

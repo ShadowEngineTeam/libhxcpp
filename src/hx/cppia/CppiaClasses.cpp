@@ -409,7 +409,7 @@ struct EnumField : public CppiaDynamicExpr
       {
          if (!type->cppiaClass->isEnum)
             throw "Field of non-enum";
-         value = type->cppiaClass->findEnum(fieldId);
+         value = type->cppiaClass->findEnum(fieldId, inModule);
          // Was a null value, dereferenced when used or compiled
          if (!value)
             throw "Unknown enum constructor";
@@ -634,13 +634,36 @@ int CppiaClassInfo::getEnumIndex(String inName)
    return 0;
 }
 
+// Ids are only the same within one module
+static inline bool isNamed(CppiaModule &inFrom, int inId, CppiaModule &inOwner, int inNameId)
+{
+   if (&inFrom==&inOwner)
+      return inId==inNameId;
+   return inFrom.strings[inId]==inOwner.strings[inNameId];
+}
+
+// This module's id for a type of another module
+int CppiaClassInfo::importType(TypeData *inType)
+{
+   for(size_t i=1;i<cppia.types.size();i++)
+      if (cppia.types[i]==inType || (inType->cppiaClass ? cppia.types[i]->cppiaClass==inType->cppiaClass :
+             !cppia.types[i]->cppiaClass && cppia.types[i]->name==inType->name))
+         return (int)i;
+
+   // Copied as linked, since its name could now find a newer module's class
+   cppia.types.push_back( new TypeData(*inType) );
+   if (inType->cppiaClass)
+      cppia.useModule(inType->cppiaClass->cppia);
+   return (int)cppia.types.size()-1;
+}
+
 bool CppiaClassInfo::implementsInterface(CppiaClassInfo *inInterface)
 {
    for(int i=0;i<implements.size();i++)
    {
-      if (implements[i] == inInterface->typeId)
-         return true;
       CppiaClassInfo *parent = cppia.types[implements[i]]->cppiaClass;
+      if (parent == inInterface || (&cppia==&inInterface->cppia && implements[i] == inInterface->typeId))
+         return true;
       if (parent && parent!=this && parent->implementsInterface(inInterface))
          return true;
    }
@@ -652,23 +675,23 @@ bool CppiaClassInfo::implementsInterface(CppiaClassInfo *inInterface)
 }
 
 
-ScriptCallable *CppiaClassInfo::findFunction(bool inStatic,int inId)
+ScriptCallable *CppiaClassInfo::findFunction(bool inStatic,int inId,CppiaModule &inFrom)
 {
    Functions &funcs = inStatic ? staticFunctions : memberFunctions;
    for(int i=0;i<funcs.size();i++)
    {
-      if (funcs[i]->nameId == inId)
+      if (isNamed(inFrom, inId, funcs[i]->cppia, funcs[i]->nameId))
          return funcs[i]->funExpr;
    }
    return 0;
 }
 
 
-CppiaFunction *CppiaClassInfo::findVTableFunction(int inId)
+CppiaFunction *CppiaClassInfo::findVTableFunction(int inId,CppiaModule &inFrom)
 {
    for(int i=0;i<memberFunctions.size();i++)
    {
-      if (memberFunctions[i]->nameId == inId)
+      if (isNamed(inFrom, inId, memberFunctions[i]->cppia, memberFunctions[i]->nameId))
          return memberFunctions[i];
    }
    return 0;
@@ -679,7 +702,7 @@ ScriptCallable *CppiaClassInfo::findInterfaceFunction(const std::string &inName)
    Functions &funcs = memberFunctions;
    for(int i=0;i<funcs.size();i++)
    {
-      if ( cppia.strings[funcs[i]->nameId].utf8_str() == inName)
+      if ( funcs[i]->name == inName)
          return funcs[i]->funExpr;
    }
    return 0;
@@ -690,7 +713,7 @@ ScriptCallable *CppiaClassInfo::findFunction(bool inStatic, const String &inName
    Functions &funcs = inStatic ? staticFunctions : memberFunctions;
    for(int i=0;i<funcs.size();i++)
    {
-      if ( cppia.strings[funcs[i]->nameId] == inName)
+      if ( funcs[i]->getName() == inName)
          return funcs[i]->funExpr;
    }
    return 0;
@@ -795,10 +818,10 @@ bool CppiaClassInfo::setField(hx::Object *inThis, String inName, Dynamic inValue
 }
 
 
-int CppiaClassInfo::findFunctionSlot(int inName)
+int CppiaClassInfo::findFunctionSlot(int inName,CppiaModule &inFrom)
 {
    for(int i=0;i<memberFunctions.size();i++)
-      if (memberFunctions[i]->nameId==inName)
+      if (isNamed(inFrom, inName, memberFunctions[i]->cppia, memberFunctions[i]->nameId))
          return memberFunctions[i]->vtableSlot;
    return -1;
 }
@@ -806,30 +829,30 @@ int CppiaClassInfo::findFunctionSlot(int inName)
 ExprType CppiaClassInfo::findFunctionType(CppiaModule &inModule, int inName)
 {
    for(int i=0;i<memberFunctions.size();i++)
-      if (memberFunctions[i]->nameId==inName)
-         return inModule.types[ memberFunctions[i]->returnType ]->getReturnType();
+      if (isNamed(inModule, inName, memberFunctions[i]->cppia, memberFunctions[i]->nameId))
+         return memberFunctions[i]->cppia.types[ memberFunctions[i]->returnType ]->getReturnType();
    return etVoid;
 }
 
 
-CppiaVar *CppiaClassInfo::findVar(bool inStatic,int inId)
+CppiaVar *CppiaClassInfo::findVar(bool inStatic,int inId,CppiaModule &inFrom)
 {
    std::vector<CppiaVar *> &vars = inStatic ? staticVars : memberVars;
    for(int i=0;i<vars.size();i++)
    {
-      if (vars[i]->nameId == inId)
+      if (isNamed(inFrom, inId, *vars[i]->owner, vars[i]->nameId))
          return vars[i];
    }
 
    std::vector<CppiaVar *> &dvars = inStatic ? staticDynamicFunctions : dynamicFunctions;
    for(int i=0;i<dvars.size();i++)
    {
-      if (dvars[i]->nameId == inId)
+      if (isNamed(inFrom, inId, *dvars[i]->owner, dvars[i]->nameId))
          return dvars[i];
    }
 
    if (superType && superType->cppiaClass)
-      return superType->cppiaClass->findVar(inStatic,inId);
+      return superType->cppiaClass->findVar(inStatic,inId,inFrom);
 
    return 0;
 }
@@ -838,14 +861,14 @@ void CppiaClassInfo::dumpVars(const char *inMessage, std::vector<CppiaVar *> &va
 {
    printf(" %s:\n", inMessage);
    for(int i=0;i<vars.size();i++)
-      printf("   %d] %s (%d)\n", i, cppia.strings[ vars[i]->nameId ].out_str(), vars[i]->nameId );
+      printf("   %d] %s (%d)\n", i, vars[i]->getName().out_str(), vars[i]->nameId );
 }
 
 void CppiaClassInfo::dumpFunctions(const char *inMessage, std::vector<CppiaFunction *> &funcs)
 {
    printf(" %s:\n", inMessage);
    for(int i=0;i<funcs.size();i++)
-      printf("   %d] %s (%d)\n", i, cppia.strings[ funcs[i]->nameId ].out_str(), funcs[i]->nameId);
+      printf("   %d] %s (%d)\n", i, funcs[i]->getName().out_str(), funcs[i]->nameId);
 }
 
 
@@ -869,10 +892,10 @@ int CppiaClassInfo::mostEnumArgs()
    return (int)most;
 }
 
-CppiaEnumConstructor *CppiaClassInfo::findEnum(int inFieldId)
+CppiaEnumConstructor *CppiaClassInfo::findEnum(int inFieldId,CppiaModule &inFrom)
 {
    for(int i=0;i<enumConstructors.size();i++)
-      if (enumConstructors[i]->nameId==inFieldId)
+      if (isNamed(inFrom, inFieldId, cppia, enumConstructors[i]->nameId))
          return enumConstructors[i];
    return 0;
 }
@@ -1105,7 +1128,9 @@ void CppiaClassInfo::linkTypes()
    // A malformed file can make a class its own ancestor, and the walks up the
    // chain below would then never end (libhxcpp #257)
    int ancestors = 0;
-   for(int id = superId; id && cppia.types[id]->cppiaClass; id = cppia.types[id]->cppiaClass->superId)
+   // Another module's class was linked before, so the walk can stop there
+   for(int id = superId; id && cppia.types[id]->cppiaClass && &cppia.types[id]->cppiaClass->cppia==&cppia;
+          id = cppia.types[id]->cppiaClass->superId)
       if (++ancestors > (int)cppia.classes.size())
          throw "Class extends itself";
 
@@ -1134,13 +1159,14 @@ void CppiaClassInfo::linkTypes()
          std::vector<int> &impl = parent.implements;
          for(int i=0;i<impl.size();i++)
          {
+            int id = &parent.cppia==&cppia ? impl[i] : importType(parent.cppia.types[impl[i]]);
             bool found = false;
             for(int j=0;j<implements.size() && !found; j++)
-               found = implements[j] == impl[i];
+               found = implements[j] == id;
             if (!found)
-               implements.push_back(impl[i]);
+               implements.push_back(id);
          }
-         extraInterfaces = parent.superId ? cppia.types[ parent.superId ] : 0;
+         extraInterfaces = parent.superId ? parent.cppia.types[ parent.superId ] : 0;
       }
       else
       {
@@ -1204,7 +1230,7 @@ void CppiaClassInfo::linkTypes()
       {
          bool found = false;
          for(int j=0;j<combinedVars.size() && !found;j++)
-            if (combinedVars[j]->nameId==memberVars[i]->nameId)
+            if (isNamed(cppia, memberVars[i]->nameId, *combinedVars[j]->owner, combinedVars[j]->nameId))
             {
                // Redefinition in subclass, child field reuses parent's storage slot.
                memberVars[i]->offset = combinedVars[j]->offset;
@@ -1221,7 +1247,7 @@ void CppiaClassInfo::linkTypes()
       {
          bool found = false;
          for(int j=0;j<combinedDynamics.size() && !found;j++)
-            if (dynamicFunctions[i]->nameId == combinedDynamics[j]->nameId)
+            if (isNamed(cppia, dynamicFunctions[i]->nameId, *combinedDynamics[j]->owner, combinedDynamics[j]->nameId))
             {
                // Overwrite
                dynamicFunctions[i]->offset = combinedDynamics[j]->offset;
@@ -1369,18 +1395,19 @@ void CppiaClassInfo::linkTypes()
       }
       else
          DBGLOG("   override slot [%d] = %s\n", idx, memberFunctions[i]->name.c_str() );
-      memberFunctions[i]->setVTableSlot(idx);
+      // An inherited function has this slot already, and another module's can be in use
+      if (&memberFunctions[i]->cppia==&cppia)
+         memberFunctions[i]->setVTableSlot(idx);
    }
 
 
    // Create interface vtables...
    for(int i=0;i<implements.size();i++)
    {
-      int id = implements[i];
+      TypeData *interface = implements[i] > 0 ? cppia.types[ implements[i] ] : 0;
 
-      while(id > 0)
+      while(interface)
       {
-         TypeData *interface = cppia.types[id];
          CppiaClassInfo  *cppiaInterface = interface->cppiaClass;
          HaxeNativeInterface *native = HaxeNativeInterface::findInterface( interface->name.utf8_str() );
          if (native)
@@ -1415,7 +1442,7 @@ void CppiaClassInfo::linkTypes()
             if (slot>interfaceSlotSize)
                interfaceSlotSize = slot;
          }
-         id =  cppiaInterface->superId;
+         interface = cppiaInterface->superId>0 ? cppiaInterface->cppia.types[ cppiaInterface->superId ] : 0;
       }
    }
 
@@ -1489,14 +1516,16 @@ void CppiaClassInfo::compile()
       DBGLOG(" Compile %s::%s\n", name.c_str(), staticFunctions[i]->name.c_str() );
       staticFunctions[i]->compile();
    }
-   if (newFunc)
+   // Those of a super class in another module are compiled, or left to compile, by it
+   if (newFunc && &newFunc->cppia==&cppia)
       newFunc->compile();
 
    // Functions
    for(int i=0;i<memberFunctions.size();i++)
    {
       DBGLOG(" Compile member %s::%s\n", name.c_str(), memberFunctions[i]->name.c_str() );
-      memberFunctions[i]->compile();
+      if (&memberFunctions[i]->cppia==&cppia)
+         memberFunctions[i]->compile();
    }
 
    for(size_t i=0;i<interfaceAdapters.size();i++)
@@ -1508,10 +1537,11 @@ void CppiaClassInfo::markLazy()
 {
    for(int i=0;i<staticFunctions.size();i++)
       staticFunctions[i]->markLazy();
-   if (newFunc)
+   if (newFunc && &newFunc->cppia==&cppia)
       newFunc->markLazy();
    for(int i=0;i<memberFunctions.size();i++)
-      memberFunctions[i]->markLazy();
+      if (&memberFunctions[i]->cppia==&cppia)
+         memberFunctions[i]->markLazy();
    for(size_t i=0;i<interfaceAdapters.size();i++)
       interfaceAdapters[i]->lazy = true;
 }
@@ -1665,12 +1695,12 @@ void CppiaClassInfo::link()
    for(int i=0;i<dynamicFunctions.size();i++)
    {
       MemberFieldEntry entry = { mfDynamicFunction, dynamicFunctions[i] };
-      memberFieldLookup[ cppia.strings[dynamicFunctions[i]->nameId] ] = entry;
+      memberFieldLookup[ dynamicFunctions[i]->getName() ] = entry;
    }
    for(int i=0;i<memberFunctions.size();i++)
    {
       MemberFieldEntry entry = { mfFunction, memberFunctions[i]->funExpr };
-      memberFieldLookup[ cppia.strings[memberFunctions[i]->nameId] ] = entry;
+      memberFieldLookup[ memberFunctions[i]->getName() ] = entry;
    }
 
    //printf("Found haxeBase %s = %p / %d\n", cppia.types[typeId]->name.out_str(), haxeBase, dataSize );
@@ -1994,7 +2024,7 @@ public:
          CppiaVar *var = info->memberVars[i];
          if (var->isVirtual)
             continue;
-         String name = module.strings[var->nameId];
+         String name = var->getName();
          if (members->Find(name)<0)
             members->push( name );
       }
@@ -2004,7 +2034,7 @@ public:
          CppiaVar *var = info->dynamicFunctions[i];
          if (var->isVirtual)
             continue;
-         String name = module.strings[var->nameId];
+         String name = var->getName();
          if (members->Find(name)<0)
             members->push(name);
       }

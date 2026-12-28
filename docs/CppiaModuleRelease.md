@@ -27,6 +27,7 @@ Calling `release` more than once does nothing more.
 After release, the module's code (its expressions, class tables, interface tables and JIT code) is freed by the first full collection that finds nothing still reaching the module. Until then it stays loaded, so references to the old generation stay safe:
 
 - Instances, closures, bound methods, enum values, enum constructors and `Class` values from the released module keep it loaded while anything holds them, and keep working. They see its statics cleared, and a static assigned again after release is kept alive as before.
+- A module that uses its classes keeps it loaded. A module can extend, create and call the classes, enums and interfaces of a module loaded before it; it is compiled, or not, as that module was.
 - Code from the released module that is still running on any thread keeps it loaded and finishes normally.
 - Exception stacks that show functions of the released module stay readable after it is freed; they keep copies of those positions.
 - Strings read from its resources are copies, so they stay valid too.
