@@ -13,10 +13,10 @@ class Version {
 	/**
 		Defines libhxcpp and hxcpp as the version in the haxelib.json of the copy
 		Haxe loaded this from, so the build tool can tell when another copy builds
-		the code. It is `6.0.0` if that file cannot be read.
+		the code. It is `6.2.2` if that file cannot be read.
 	**/
 	public static function define():Void {
-		var version = "6.0.0";
+		var version = "6.2.2";
 		try {
 			var root = Path.directory(Path.directory(Context.resolvePath("hxcpp/Version.hx")));
 			var json:{version:String} = Json.parse(File.getContent(Path.join([root, "haxelib.json"])));
