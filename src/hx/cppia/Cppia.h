@@ -79,6 +79,12 @@ class  ScriptRegistered;
 class  HaxeNativeClass;
 class  HaxeNativeInterface;
 
+// Formats a message to throw as a const char *. The text is the calling thread's,
+//  and good until its next one
+const char *cppiaError(const char *inFormat, ...);
+// The same, with where the script uses inWhere
+const char *cppiaExprError(CppiaExpr *inWhere, const char *inFormat, ...);
+
 enum CppiaOp
 {
    #define CPPIA_OP(ident, name, val) ident = val,

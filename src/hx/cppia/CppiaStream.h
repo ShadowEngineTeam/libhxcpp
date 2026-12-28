@@ -40,7 +40,7 @@ struct CppiaStream
          {
             OpName &name = names[i];
             if (!tokenMap[name.id].empty())
-               throw "Double identifier";
+               throw cppiaError("Opcode id %d is defined twice (%s and %s)", name.id, tokenMap[name.id].c_str(), name.name);
             tokenMap[ name.id ] = name.name;
          }
       }
@@ -76,7 +76,7 @@ struct CppiaStream
    void skipChar()
    {
       if (data>=max)
-         throw "EOF";
+         throw "EOF: the script ends early, it is truncated or corrupt";
       if (*data=='\n')
       {
          line++;
@@ -118,13 +118,13 @@ struct CppiaStream
          // A malformed file can give any number
          int op = getInt();
          if (op<0 || op>limit)
-            throw "Unknown op";
+            throw cppiaError("Unknown opcode %d. The script might've been compiled against a different version", op);
          return (CppiaOp)op;
       }
       std::string tok = getAsciiToken();
       CppiaOp result = (CppiaOp)opMap[tok];
       if (result==0)
-         throw "Unknown token";
+         throw cppiaError("Unknown opcode '%.32s'. The script might've been compiled against a different version", tok.c_str());
       return result;
    }
 
@@ -151,7 +151,7 @@ struct CppiaStream
          {
             int digit = *data - '0';
             if (digit<0 || digit>9)
-               throw "expected digit";
+               throw cppiaError("Expected a number but found '%c' (0x%02x), the script is corrupt", *data, (unsigned char)*data);
             result = result * 10 + digit;
          }
          pos++;
@@ -166,7 +166,7 @@ struct CppiaStream
       // drives the loader off the end of the buffer and the garbage bytes
       // become counts and ids
       if (data>=max)
-         throw "EOF";
+         throw "EOF: the script ends early, it is truncated or corrupt";
       int result = *(unsigned char *)data;
       data++;
       pos++;
@@ -201,7 +201,7 @@ struct CppiaStream
    int checkCount(int inCount)
    {
       if (inCount<0 || inCount>max-data)
-         throw "Bad count";
+         throw cppiaError("Bad count %d, more than the %d bytes left", inCount, (int)(max-data));
       return inCount;
    }
 
@@ -209,7 +209,7 @@ struct CppiaStream
    {
       int ival = getInt();
       if (ival>1)
-         throw "invalid bool";
+         throw cppiaError("Expected a bool (0 or 1) but found %d, the script is corrupt", ival);
       return ival;
    }
    bool getStatic()
@@ -233,7 +233,7 @@ struct CppiaStream
    void readBytes(unsigned char *outBytes, int inLen)
    {
       if (inLen<0 || inLen>max-data)
-         throw "EOF";
+         throw "EOF: the script ends early, it is truncated or corrupt";
       memcpy(outBytes, data, inLen);
       data+=inLen;
    }

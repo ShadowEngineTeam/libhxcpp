@@ -1,6 +1,7 @@
 #include <hxcpp.h>
 #include "Cppia.h"
 #include "CppiaStream.h"
+#include <stdarg.h>
 #include <stdlib.h>
 #include <atomic>
 #include <mutex>
@@ -407,6 +408,33 @@ void CppiaModule::linkMiss(CppiaExpr *inWhere, const std::string &inWhat)
    linkMisses.push_back(miss);
 }
 
+static thread_local char sErrorBuffer[1024];
+
+const char *cppiaError(const char *inFormat, ...)
+{
+   va_list args;
+   va_start(args, inFormat);
+   vsnprintf(sErrorBuffer, sizeof(sErrorBuffer), inFormat, args);
+   va_end(args);
+   return sErrorBuffer;
+}
+
+const char *cppiaExprError(CppiaExpr *inWhere, const char *inFormat, ...)
+{
+   char message[768];
+   va_list args;
+   va_start(args, inFormat);
+   vsnprintf(message, sizeof(message), inFormat, args);
+   va_end(args);
+   std::string where;
+   // Binary cppia has no lines
+   if (inWhere->line>0 && inWhere->filename && *inWhere->filename)
+      where = std::string(inWhere->filename) + ":" + std::to_string(inWhere->line);
+   if (inWhere->className && inWhere->functionName)
+      where += std::string(where.empty() ? "in " : " in ") + inWhere->className + "." + inWhere->functionName;
+   return where.empty() ? cppiaError("%s", message) : cppiaError("%s (%s)", message, where.c_str());
+}
+
 void CppiaModule::where(CppiaExpr *e)
 {
    if (linkingClass && layout)
@@ -468,7 +496,7 @@ void CppiaConst::fromStream(CppiaStream &stream)
    else if (tok=="SUPER")
       type = cSuper;
    else
-      throw "unknown const value";
+      throw cppiaError("Unknown constant type '%s'", tok.c_str());
 }
 
 
@@ -826,7 +854,7 @@ CppiaLoadedModule LoadCppia(const unsigned char *inData, int inDataLength)
    {
       std::string tok = stream.getAsciiToken();
       if (tok!="CPPIA" && tok!="CPPIB")
-         throw "Bad magic";
+         throw cppiaError("Bad magic: a cppia script starts with CPPIA or CPPIB, not '%.16s'", tok.c_str());
 
       stream.setBinary(tok=="CPPIB");
 
@@ -847,7 +875,7 @@ CppiaLoadedModule LoadCppia(const unsigned char *inData, int inDataLength)
       {
          int newLine = stream.getByte();
          if (newLine!='\n')
-            throw "Missing new-line after class count";
+            throw cppiaError("Expected a new-line after the class count but found byte 0x%02x, the header is corrupt", newLine);
       }
 
       cppia.classes.reserve(classCount);
@@ -870,7 +898,7 @@ CppiaLoadedModule LoadCppia(const unsigned char *inData, int inDataLength)
          cppia.main->staticEntry = true;
       }
       else if (tok!="NOMAIN")
-         throw "no main specified";
+         throw cppiaError("Expected MAIN or NOMAIN after the class list but found '%.32s'", tok.c_str());
 
       tok = stream.getToken();
       if (tok=="RESOURCES")
@@ -882,7 +910,7 @@ CppiaLoadedModule LoadCppia(const unsigned char *inData, int inDataLength)
          {
             tok = stream.getToken();
             if (tok!="RESO")
-               throw "no reso tag";
+               throw cppiaError("Expected RESO for resource %d of %d but found '%.32s'", r, count, tok.c_str());
 
             scriptResources[r].mName = cppia.strings[stream.getStringId()];
             scriptResources[r].mDataLength = stream.checkCount(stream.getInt());
@@ -918,7 +946,7 @@ CppiaLoadedModule LoadCppia(const unsigned char *inData, int inDataLength)
          RegisterResources(&scriptResources[0]);
       }
       else
-         throw "no resources tag";
+         throw cppiaError("Expected RESOURCES after the main section but found '%.32s'", tok.c_str());
 
 
    }
