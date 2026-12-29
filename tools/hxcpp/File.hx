@@ -12,8 +12,6 @@ import neko.vm.Mutex;
 class File
 {
    static var mFileHashes = new Map<String,String>();
-   // Many files can depend on the same header, whose time does not change during a build
-   static var mDependTimes = new Map<String,Float>();
    public var mName:String;
    public var mDir:String;
    public var mDependHash:String;
@@ -28,6 +26,8 @@ class File
    public var mCxxStandard:Null<Int>;
    public var mObjCStandard:Null<Int>;
    public var mObjCxxStandard:Null<Int>;
+   // Why the object is compiled again (hasChanged)
+   public var mChange:String;
    var mIncludesRead:Bool;
    static public var mDependMutex = new Mutex();
 
@@ -152,15 +152,39 @@ class File
      }
    }
 
-   // What the object is compiled from, whose times it is compared with
-   public function getInputs():Array<String>
+   // The files the object is compiled from that the build names. When the
+   //  compiler says which headers it reads, the headers its group depends on
+   //  are not among them: one this file does not include does not change it
+   public function getInputs(inHeadersKnown:Bool):Array<String>
    {
-      return mGroup.mNewestFiles.concat([mDir+mName]).concat(mDepends);
+      var inputs = [mDir+mName].concat(mDepends).concat(mGroup.mOtherDepends);
+      return inHeadersKnown ? inputs : inputs.concat(mGroup.mHeaderDepends);
    }
 
-   // inNamedByContent: the object is in the compile cache, named by what it
-   //  is compiled from, so one with an input's time is of that input
-   public function isOutOfDate(inObj:String, ?dependDebug:String->Void, inNamedByContent = false)
+   // For an object outside the compile cache, which keeps a record of what it
+   //  was compiled from. inCommand is what it would be compiled with now.
+   //  mChange says why it is out of date, unless it was not compiled yet
+   public function hasChanged(inObj:String, inCommand:Array<String>, inHeadersKnown:Bool, ?dependDebug:String->Void)
+   {
+      mChange = null;
+      if (!FileSystem.exists(inObj))
+         return true;
+
+      var source_name = mDir+mName;
+      if (!FileSystem.exists(source_name))
+         Log.error("Could not find source file \"" + source_name + "\"");
+      for(depend in mDepends)
+         if (!FileSystem.exists(depend))
+            Log.error("Could not find dependency \"" + depend + "\" for \"" + mName + "\"");
+
+      mChange = ObjRecord.getChange(inObj, inCommand, getInputs(inHeadersKnown));
+      if (mChange!=null && dependDebug!=null)
+         dependDebug(mName + " - " + mChange);
+      return mChange!=null;
+   }
+
+   // For an object in the compile cache, named by what it is compiled from
+   public function isOutOfDate(inObj:String, ?dependDebug:String->Void)
    {
       if (!FileSystem.exists(inObj))
       {
@@ -168,9 +192,7 @@ class File
       }
 
       var obj_stamp = FileSystem.stat(inObj).mtime.getTime();
-      // Inputs with the object's time, which may have been written after it
-      var tied = inNamedByContent ? null : new Array<String>();
-      if (mGroup.isOutOfDate(obj_stamp, tied))
+      if (mGroup.isOutOfDate(obj_stamp))
       {
          if (dependDebug!=null)
             dependDebug(mName + "  - whole group is out of date " + mGroup.getNewestFile() + " " + obj_stamp + " < " + mGroup.mNewest);
@@ -190,35 +212,20 @@ class File
             dependDebug(mName + ' - stamped $obj_stamp < $source_stamp');
          return true;
       }
-      if (obj_stamp == source_stamp && tied!=null)
-         tied.push(source_name);
       for(depend in mDepends)
       {
-         var dependTime = mDependTimes.get(depend);
-         if (dependTime==null)
+         if (!FileSystem.exists(depend))
          {
-            if (!FileSystem.exists(depend))
-            {
-               Log.error("Could not find dependency \"" + depend + "\" for \"" + mName + "\"");
-               //throw "Could not find dependency '" + depend + "' for '" + mName + "'";
-            }
-            dependTime = FileSystem.stat(depend).mtime.getTime();
-            mDependTimes.set(depend, dependTime);
+            Log.error("Could not find dependency \"" + depend + "\" for \"" + mName + "\"");
+            //throw "Could not find dependency '" + depend + "' for '" + mName + "'";
          }
+         var dependTime =  FileSystem.stat(depend).mtime.getTime();
          if (dependTime > obj_stamp )
          {
             if (dependDebug!=null)
                dependDebug(mName + ' - depend $obj_stamp < $dependTime');
             return true;
          }
-         if (dependTime == obj_stamp && tied!=null)
-            tied.push(depend);
-      }
-      if (tied!=null && !SameSecond.holds(SameSecond.readObjRecord(inObj), tied))
-      {
-         if (dependDebug!=null)
-            dependDebug(mName + ' - not what its object was compiled from, with its time $obj_stamp: ' + tied.join(" "));
-         return true;
       }
       return false;
    }

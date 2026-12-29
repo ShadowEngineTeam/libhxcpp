@@ -457,6 +457,7 @@ class BuildTool
 
 
       PathManager.resetDirectoryCache();
+      ObjRecord.forget();
       var restoreDir = "";
       if (target.mBuildDir!="")
       {
@@ -501,6 +502,8 @@ class BuildTool
             group.dontPrecompile();
 
          group.preBuild();
+         if (group.mHLSLs.length>0)
+            ObjRecord.forget();
 
          // Haxe lists as depends of __boot__.cpp only the headers of the enums
          //  it boots, though it includes every type's header. Under dll_export
@@ -519,6 +522,8 @@ class BuildTool
          var to_be_compiled = new Array<File>();
 
          var cached = useCache && mCompiler.createCompilerVersion();
+
+         ObjRecord.startGroup(mCompiler.mObjDir);
 
          var inList = new Array<Bool>();
          var groupIsOutOfDate = mDirtyList.indexOf(group.mId)>=0 || mDirtyList.indexOf("all")>=0;
@@ -553,15 +558,13 @@ class BuildTool
          }
 
 
-         var argsRecord = group.mDependIncludes ? new ArgsRecord(PathManager.combine(mCompiler.mObjDir, group.mId + ".args")) : null;
-
          for(file in group.mFiles)
          {
             var obj_name = mCompiler.getCachedObjName(file);
             groupObjs.push(obj_name);
-            if (argsRecord!=null && !mCompiler.objInCache(file))
-               argsRecord.check(obj_name, [mCompiler.mExe].concat(mCompiler.getArgs(file)));
-            var outOfDate = groupIsOutOfDate || file.isOutOfDate(obj_name, dependDebug, mCompiler.objInCache(file));
+            var outOfDate = groupIsOutOfDate ||
+               (mCompiler.objInCache(file) ? file.isOutOfDate(obj_name, dependDebug) :
+                  file.hasChanged(obj_name, mCompiler.getCommand(file), mCompiler.saysIncludes(file), dependDebug));
             if (outOfDate)
             {
                if (dependDebug!=null)
@@ -570,8 +573,7 @@ class BuildTool
             }
             inList.push(outOfDate);
          }
-         if (argsRecord!=null)
-            argsRecord.save();
+         var changes = groupIsOutOfDate ? [] : getChanges(to_be_compiled);
          var someCompiled = to_be_compiled.length > 0;
          if (someCompiled && isMsvc() && !isMsvcLlvm())
             warnLongPaths(to_be_compiled);
@@ -744,11 +746,16 @@ class BuildTool
                   }
                   message += " \x1b[2m...\x1b[0m \x1b[2mtags=" + group.mTags.split(",") + "\x1b[0m";
                   Log.info(message);
+                  for(change in changes)
+                     Log.info(change);
                   Log.unlock();
                }
                groupMutex.release();
             }
          } : null;
+         if (groupHeader==null)
+            for(change in changes)
+               Log.v(change);
 
          Profile.push("compile");
 
@@ -834,6 +841,9 @@ class BuildTool
          }
          if (useCache)
             cacheUsed = cacheUsed.concat(groupObjs);
+
+         if (someCompiled || group.mConfig!="")
+            ObjRecord.forget();
 
          if (group.mDir!="." && group.mSetImportDir)
             Sys.setCwd( baseDir );
@@ -1151,6 +1161,33 @@ class BuildTool
    }
 
 
+   // Why files that were compiled before are compiled again, most files
+   //  first. That a source itself changed goes without saying
+   static function getChanges(inFiles:Array<File>):Array<String>
+   {
+      var counts = new Map<String,Int>();
+      var reasons = new Array<String>();
+      for(file in inFiles)
+      {
+         var change = file.mChange;
+         if (change==null || change==ObjRecord.fromHere(file.mDir + file.mName) + " changed")
+            continue;
+         if (!counts.exists(change))
+            reasons.push(change);
+         counts.set(change, counts.exists(change) ? counts.get(change)+1 : 1);
+      }
+      reasons.sort(function(a,b) return counts.get(b)-counts.get(a));
+      var lines = new Array<String>();
+      for(reason in reasons.slice(0,4))
+      {
+         var count = counts.get(reason);
+         lines.push(" - Compiling " + count + (count==1 ? " file" : " files") + " again: " + reason);
+      }
+      if (reasons.length>4)
+         lines.push(" - and others for " + (reasons.length-4) + " more reasons");
+      return lines;
+   }
+
    public function createFileGroup(inXML:XmlAccess,inFiles:FileGroup,inName:String, inForceRelative:Bool, inTags:String):FileGroup
    {
       var dir = inXML.has.dir ? substitute(inXML.att.dir) : ".";
@@ -1163,9 +1200,6 @@ class BuildTool
 
       if (inTags!=null)
          group.mTags = inTags;
-
-      if (inXML.has.dependIncludes)
-         group.mDependIncludes = parseBool( substitute(inXML.att.dependIncludes) );
 
       if (mDefines.exists("HXCPP_C_STANDARD")) {
          defaultCStandard = Std.parseInt(mDefines.get("HXCPP_C_STANDARD"));

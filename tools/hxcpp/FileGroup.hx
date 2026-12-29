@@ -5,9 +5,10 @@ class FileGroup
 {
    public var mNewest:Float;
    public var mNewestFile:String;
-   // Every depend with the time mNewest, which an object with that time may
-   //  be older than (SameSecond)
-   public var mNewestFiles:Array<String>;
+   // Every file the group depends on, those with only a date to compare in
+   //  the cache too: the headers, which a compiler can say it reads, and others
+   public var mHeaderDepends:Array<String>;
+   public var mOtherDepends:Array<String>;
    public var mCompilerFlags:Array<String>;
    public var mMissingDepends:Array<String>;
    public var mOptions:Array<String>;
@@ -24,8 +25,6 @@ class FileGroup
    public var mAddTwice:Bool;
    public var mSetImportDir:Bool;
    public var mUseCache:Bool;
-   // Its files depend on the headers they include (Includes), and on their compiler arguments (ArgsRecord)
-   public var mDependIncludes:Bool;
    public var mRespectTimestamp:Bool;
    public var mCacheProject:String;
    public var mTags:String;
@@ -48,7 +47,8 @@ class FileGroup
    public function replace(inDir:String,inSetImportDir)
    {
       mNewest = 0;
-      mNewestFiles = [];
+      mHeaderDepends = [];
+      mOtherDepends = [];
       mFiles = new Map<String, File>();
       mCompilerFlags = [];
       mPrecompiledHeader = "";
@@ -62,7 +62,6 @@ class FileGroup
       mAddTwice = false;
       mSetImportDir = inSetImportDir;
       mUseCache = false;
-      mDependIncludes = false;
       mRespectTimestamp = false;
       mCacheProject = "";
       mNvcc = false;
@@ -154,10 +153,11 @@ class FileGroup
       {
          mNewest = stamp;
          mNewestFile = inFile;
-         mNewestFiles = [inFile];
       }
-      else if (stamp==mNewest)
-         mNewestFiles.push(inFile);
+      if (~/\.(h|hh|hpp|hxx|h\+\+|inc|inl|ipp|tcc)$/i.match(inFile))
+         mHeaderDepends.push(inFile);
+      else
+         mOtherDepends.push(inFile);
 
       if (!inDateOnly)
          mCacheDepends.push(inFile);
@@ -174,10 +174,9 @@ class FileGroup
       {
          mNewestFile = inGroup.getNewestFile();
          mNewest = inGroup.mNewest;
-         mNewestFiles = inGroup.mNewestFiles.copy();
       }
-      else if (inGroup.mNewest==mNewest)
-         mNewestFiles = mNewestFiles.concat(inGroup.mNewestFiles);
+      mHeaderDepends = mHeaderDepends.concat(inGroup.mHeaderDepends);
+      mOtherDepends = mOtherDepends.concat(inGroup.mOtherDepends);
 
       for(depend in inGroup.mCacheDepends)
          mCacheDepends.push(depend);
@@ -313,12 +312,8 @@ class FileGroup
       return Path.withoutDirectory(mPrecompiledHeader);
    }
 
-   // A depend with the object's time is added to inTied, for SameSecond
-   public function isOutOfDate(inStamp:Float, ?inTied:Array<String>)
+   public function isOutOfDate(inStamp:Float)
    {
-      if (inStamp==mNewest && inTied!=null)
-         for(file in mNewestFiles)
-            inTied.push(file);
       return inStamp<mNewest;
    }
 
@@ -326,16 +321,6 @@ class FileGroup
 
    public function preBuild()
    {
-      if (mDependIncludes)
-      {
-         var includes = new Includes(mCompilerFlags);
-         for(file in mFiles)
-         {
-            var listed = file.mDepends;
-            file.mDepends = listed.concat( includes.getAll(file.mDir + file.mName).filter(function(header) return listed.indexOf(header)<0) );
-         }
-      }
-
       for(hlsl in mHLSLs)
          hlsl.build();
 
