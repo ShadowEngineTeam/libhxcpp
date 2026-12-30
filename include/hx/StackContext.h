@@ -689,7 +689,7 @@ struct StackContext : public hx::ImmixAllocator
 
    inline Float getFloat(int inPos=0);
    inline String getString(int inPos=0);
-   inline Dynamic getObject(int inPos=0);
+   inline struct ScriptObject getObject(int inPos=0);
    inline hx::Object *getObjectPtr(int inPos=0) { return getSlot<hx::Object *>(frame+inPos); }
 
 

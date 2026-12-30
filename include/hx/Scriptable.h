@@ -116,9 +116,26 @@ inline String StackContext::getString(int inPos)
 {
    return getSlot<String>(frame+inPos);
 }
-inline Dynamic StackContext::getObject(int inPos)
+
+template<typename T, typename = void>
+struct IsNativePointee { enum { value = true }; }; // Only declared, haxe classes are not
+template<typename T>
+struct IsNativePointee<T, decltype((void)sizeof(T))> { enum { value = !std::is_base_of<hx::Object, T>::value }; };
+
+// Haxe writes script versions of functions that take a raw pointer too, but
+// does not register them, as scripts have no such values. They only have to
+// compile, so the pointer they pass is null
+struct ScriptObject : public Dynamic
 {
-   return getSlot<hx::Object *>(frame+inPos);
+   ScriptObject(hx::Object *inPtr) : Dynamic(inPtr) { }
+
+   template<typename T, typename std::enable_if<IsNativePointee<T>::value,int>::type = 0>
+   inline operator T*() const { return nullptr; }
+};
+
+inline ScriptObject StackContext::getObject(int inPos)
+{
+   return ScriptObject(getSlot<hx::Object *>(frame+inPos));
 }
 
 
