@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "mbedtls/platform.h"
+#include "sha_ni.h"
 
 #if !defined(MBEDTLS_SHA1_ALT)
 
@@ -65,6 +66,13 @@ int mbedtls_sha1_starts(mbedtls_sha1_context *ctx)
 int mbedtls_internal_sha1_process(mbedtls_sha1_context *ctx,
                                   const unsigned char data[64])
 {
+#if defined(HXCPP_SHA_NI)
+    if (sha_ni_supported()) {
+        sha1_ni_process(ctx->state, data);
+        return 0;
+    }
+#endif
+
     struct {
         uint32_t temp, W[16], A, B, C, D, E;
     } local;

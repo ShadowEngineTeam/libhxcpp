@@ -62,6 +62,7 @@
 #include <string.h>
 
 #include "mbedtls/platform.h"
+#include "sha_ni.h"
 
 #if defined(MBEDTLS_ARCH_IS_ARMV8_A)
 
@@ -495,6 +496,13 @@ static
 int mbedtls_internal_sha256_process_c(mbedtls_sha256_context *ctx,
                                       const unsigned char data[SHA256_BLOCK_SIZE])
 {
+#if defined(HXCPP_SHA_NI)
+    if (sha_ni_supported()) {
+        sha256_ni_process(ctx->state, data, K);
+        return 0;
+    }
+#endif
+
     struct {
         uint32_t temp1, temp2, W[64];
         uint32_t A[8];

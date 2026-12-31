@@ -1,0 +1,23 @@
+<xml>
+
+  <pragma once="true" />
+
+  <set name="ZLIB_DIR" value="${HXCPP}/project/thirdparty/zlib-ng-2.3.90"/>
+
+  <!-- Only the files with the tag may use these, as they are chosen for the CPU at run time -->
+  <compiler>
+    <flag value="-mfpu=neon" tag="neon" if="HXCPP_ARMV7" unless="isMsvc" />
+    <flag value="-msse2" tag="sse2" unless="isMsvc" />
+    <flag value="-mxsave" tag="sse2" unless="isMsvc || emscripten" />
+    <flag value="-mssse3" tag="ssse3" unless="isMsvc" />
+    <flag value="-msse4.1" tag="sse41" unless="isMsvc" />
+    <flag value="-msse4.2" tag="sse42" unless="isMsvc" />
+    <flag value="-msse4.1" tag="pclmul" unless="isMsvc" />
+    <flag value="-mpclmul" tag="pclmul" unless="isMsvc" />
+    <flag value="-mavx2" tag="avx2" unless="isMsvc" />
+    <flag value="-mbmi" tag="avx2" unless="isMsvc" />
+    <flag value="-mbmi2" tag="avx2" unless="isMsvc" />
+    <flag value="-arch:AVX2" tag="avx2" if="isMsvc HXCPP_M64" />
+  </compiler>
+
+</xml>

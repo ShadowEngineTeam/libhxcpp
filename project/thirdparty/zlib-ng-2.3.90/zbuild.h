@@ -112,7 +112,9 @@
 #endif
 
 #if defined(ZLIB_COMPAT)
-#  define PREFIX(x) x
+#  if !defined(PREFIX)
+#    define PREFIX(x) x
+#  endif
 #  define PREFIX2(x) ZLIB_ ## x
 #  define PREFIX3(x) z_ ## x
 #  define PREFIX4(x) x ## 64
