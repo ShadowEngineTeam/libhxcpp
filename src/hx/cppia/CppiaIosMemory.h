@@ -115,7 +115,7 @@ static bool canRunIosCode(void *inCode, void *inWritable)
 {
    static const unsigned int code[] = { 0x52800540, 0xd65f03c0 }; // mov w0, #42 and ret
    memcpy(inWritable, code, sizeof(code));
-   __builtin___clear_cache((char *)inCode, (char *)inCode + sizeof(code));
+   SLJIT_CACHE_FLUSH(inCode, (char *)inCode + sizeof(code));
    return ((int (*)())inCode)()==42;
 }
 

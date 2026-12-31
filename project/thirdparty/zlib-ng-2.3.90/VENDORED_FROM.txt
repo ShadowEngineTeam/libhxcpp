@@ -4,3 +4,4 @@ arch/x86/x86_features.c and .h detect BMI1. functable.c requires BMI1 and BMI2 f
 the AVX2 path and SSE4.1 for the PCLMUL CRC path to match the compiler flags.
 
 zbuild.h keeps a PREFIX that is already defined, so that hxffmpeg can build a renamed copy with ZLIB_COMPAT.
+zconf.h and zconf-ng.h only include unistd.h if HAVE_UNISTD_H is not 0, as FFmpeg defines it as 0 on Windows.
