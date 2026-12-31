@@ -1,4 +1,4 @@
 Mbed TLS 3.6.8 (Mbed-TLS/mbedtls), without its tests, programs, docs and scripts.
 
-library/sha1.c and library/sha256.c call ../config/mbedtls/include/sha_ni.h, which uses the SHA instructions of x86 if
+library/sha1.c, sha256.c and sha512.c call ../config/mbedtls/include/sha_ni.h, which uses the SHA instructions of x86 if
 the CPU has them. Upstream only has that for ARM64.

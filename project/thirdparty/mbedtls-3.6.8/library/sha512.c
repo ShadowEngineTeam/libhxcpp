@@ -46,6 +46,7 @@
 #include <string.h>
 
 #include "mbedtls/platform.h"
+#include "sha_ni.h"
 
 #if defined(__aarch64__)
 #  if defined(MBEDTLS_SHA512_USE_A64_CRYPTO_IF_PRESENT) || \
@@ -604,6 +605,13 @@ static
 int mbedtls_internal_sha512_process_c(mbedtls_sha512_context *ctx,
                                       const unsigned char data[SHA512_BLOCK_SIZE])
 {
+#if defined(HXCPP_SHA512_NI)
+    if (sha512_ni_supported()) {
+        sha512_ni_process(ctx->state, data, K);
+        return 0;
+    }
+#endif
+
     int i;
     struct {
         uint64_t temp1, temp2, W[80];
