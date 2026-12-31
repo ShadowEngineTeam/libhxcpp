@@ -198,8 +198,7 @@ static void SLJIT_FUNC runBlit( JitMultiArg *inArgs)
     // this, inDestElement, inSourceArray, inSourceElement, inElementCount
     TRY_NATIVE
     ArrayAnyImpl *dest = (ArrayAnyImpl *)inArgs[0].obj;
-    ArrayAnyImpl *src = (ArrayAnyImpl *)inArgs[2].obj;
-    dest->blit( inArgs[1].ival, src, inArgs[3].ival, inArgs[4].ival );
+    dest->blit( inArgs[1].ival, Dynamic(inArgs[2].obj), inArgs[3].ival, inArgs[4].ival );
     CATCH_NATIVE
 }
 
@@ -215,26 +214,27 @@ struct ArrayBuiltinAny : public ArrayBuiltinBase
    bool unsafe;
 
    ArrayBuiltinAny(CppiaExpr *inSrc, CppiaExpr *inThisExpr, Expressions &ioExpressions, bool inUnsafe=false)
-      : ArrayBuiltinBase(inSrc,inThisExpr,ioExpressions)
+      : ArrayBuiltinBase(inSrc,inThisExpr,ioExpressions,arrAny)
    {
       unsafe = inUnsafe;
    }
    const char *getName() HXCPP_OVERRIDE { return gArrayFuncNames[FUNC]; }
 
    // a[i] op= val and ++ and --, for the interpreter and the JIT alike
-   static Dynamic applyAssign(Dynamic orig, Dynamic val)
+   static Dynamic applyAssign(Dynamic orig, Dynamic val, bool inKnownNumber)
    {
       switch(OP)
       {
-         case aoAdd: return orig + val;
+         case aoAdd: return addDynamics(orig, val, inKnownNumber);
          case aoMult: return orig * val;
          case aoDiv: return orig / val;
          case aoSub: return orig - val;
-         case aoAnd: return orig->__ToInt() & val->__ToInt();
-         case aoOr: return orig->__ToInt() | val->__ToInt();
-         case aoXOr: return orig->__ToInt() ^ val->__ToInt();
-         case aoShl: return orig->__ToInt() << val->__ToInt();
-         case aoShr: return orig->__ToInt() >> val->__ToInt();
+         // A null counts as 0, as in compiled code
+         case aoAnd: return (int)orig & (int)val;
+         case aoOr: return (int)orig | (int)val;
+         case aoXOr: return (int)orig ^ (int)val;
+         case aoShl: return (int)orig << (int)val;
+         case aoShr: return (int)orig >> (int)val;
          case aoUShr: return hx::UShr(orig,val);
          case aoMod: return orig % val;
          default: return val;
@@ -262,7 +262,7 @@ struct ArrayBuiltinAny : public ArrayBuiltinBase
       {
          ArrayAnyImpl *thisVal = (ArrayAnyImpl *)thisExpr->runObject(ctx);
          BCR_CHECK;
-         CPPIA_CHECK(thisVal);
+         checkArray(thisVal);
          hx::Object * val = args[0]->runObject(ctx);
          BCR_CHECK;
          return thisVal->CALL(push)(Dynamic(val));
@@ -271,7 +271,7 @@ struct ArrayBuiltinAny : public ArrayBuiltinBase
       {
          ArrayAnyImpl *thisVal = (ArrayAnyImpl *)thisExpr->runObject(ctx);
          BCR_CHECK;
-         CPPIA_CHECK(thisVal);
+         checkArray(thisVal);
          hx::Object * val = args[0]->runObject(ctx);
          BCR_CHECK;
          return thisVal->CALL(contains)(val);
@@ -280,7 +280,7 @@ struct ArrayBuiltinAny : public ArrayBuiltinBase
       {
          ArrayAnyImpl *thisVal = (ArrayAnyImpl *)thisExpr->runObject(ctx);
          BCR_CHECK;
-         CPPIA_CHECK(thisVal);
+         checkArray(thisVal);
          hx::Object * val = args[0]->runObject(ctx);
          BCR_CHECK;
          return thisVal->CALL(remove)(val);
@@ -289,7 +289,7 @@ struct ArrayBuiltinAny : public ArrayBuiltinBase
       {
          ArrayAnyImpl *thisVal = (ArrayAnyImpl *)thisExpr->runObject(ctx);
          BCR_CHECK;
-         CPPIA_CHECK(thisVal);
+         checkArray(thisVal);
          Dynamic a0 = args[0]->runObject(ctx);
          BCR_CHECK;
          hx::Object *a1 = args[1]->runObject(ctx);
@@ -300,7 +300,7 @@ struct ArrayBuiltinAny : public ArrayBuiltinBase
       {
          ArrayAnyImpl *thisVal = (ArrayAnyImpl *)thisExpr->runObject(ctx);
          BCR_CHECK;
-         CPPIA_CHECK(thisVal);
+         checkArray(thisVal);
          Dynamic a0 = args[0]->runObject(ctx);
          BCR_CHECK;
          hx::Object *a1 = args[1]->runObject(ctx);
@@ -329,7 +329,7 @@ struct ArrayBuiltinAny : public ArrayBuiltinBase
       {
          ArrayAnyImpl *thisVal = (ArrayAnyImpl *)thisExpr->runObject(ctx);
          BCR_CHECK;
-         CPPIA_CHECK(thisVal);
+         checkArray(thisVal);
          Dynamic a0 = args[0]->runObject(ctx);
          BCR_CHECK;
          return thisVal->CALL(join)( a0 );
@@ -339,7 +339,7 @@ struct ArrayBuiltinAny : public ArrayBuiltinBase
       {
          ArrayAnyImpl *thisVal = (ArrayAnyImpl *)thisExpr->runObject(ctx);
          BCR_CHECK;
-         CPPIA_CHECK(thisVal);
+         checkArray(thisVal);
          return thisVal->toString();
       }
 
@@ -368,7 +368,7 @@ struct ArrayBuiltinAny : public ArrayBuiltinBase
 
       ArrayAnyImpl *thisVal = (ArrayAnyImpl *)thisExpr->runObject(ctx);
       BCR_CHECK;
-      CPPIA_CHECK(thisVal);
+      checkArray(thisVal);
 
       if (FUNC==af__get)
       {
@@ -389,12 +389,12 @@ struct ArrayBuiltinAny : public ArrayBuiltinBase
             return thisVal->__SetItem(i, val).mPtr;
          }
 
+         // Null for an item that is null or past the end, which is not an error
          Dynamic orig = thisVal->__GetItem(i);
-         CPPIA_CHECK(orig.mPtr);
 
          Dynamic val = args[1]->runObject(ctx);
          BCR_CHECK;
-         val = applyAssign(orig, val);
+         val = applyAssign(orig, val, isKnownNumber(args[1]));
          return thisVal->__SetItem(i,val).mPtr;
       }
       if (FUNC==af__crement)
@@ -469,7 +469,7 @@ struct ArrayBuiltinAny : public ArrayBuiltinBase
       {
          ArrayAnyImpl *thisVal = (ArrayAnyImpl *)thisExpr->runObject(ctx);
          BCR_VCHECK;
-         CPPIA_CHECK(thisVal);
+         checkArray(thisVal);
          Dynamic a0 = args[0]->runObject(ctx);
          BCR_VCHECK;
 
@@ -480,7 +480,7 @@ struct ArrayBuiltinAny : public ArrayBuiltinBase
       {
          ArrayAnyImpl *thisVal = (ArrayAnyImpl *)thisExpr->runObject(ctx);
          BCR_VCHECK;
-         CPPIA_CHECK(thisVal);
+         checkArray(thisVal);
          Dynamic pos = args[0]->runObject(ctx);
          BCR_VCHECK;
          Dynamic val = args[1]->runObject(ctx);
@@ -492,7 +492,7 @@ struct ArrayBuiltinAny : public ArrayBuiltinBase
       {
          ArrayAnyImpl *thisVal = (ArrayAnyImpl *)thisExpr->runObject(ctx);
          BCR_VCHECK;
-         CPPIA_CHECK(thisVal);
+         checkArray(thisVal);
          Dynamic val = args[0]->runObject(ctx);
          BCR_VCHECK;
          thisVal->CALL(unshift)(val);
@@ -502,7 +502,7 @@ struct ArrayBuiltinAny : public ArrayBuiltinBase
       {
          ArrayAnyImpl *thisVal = (ArrayAnyImpl *)thisExpr->runObject(ctx);
          BCR_VCHECK;
-         CPPIA_CHECK(thisVal);
+         checkArray(thisVal);
          int size = args[0]->runInt(ctx);
          BCR_VCHECK;
          thisVal->__SetSizeExact(size);
@@ -512,7 +512,7 @@ struct ArrayBuiltinAny : public ArrayBuiltinBase
       {
          ArrayAnyImpl *thisVal = (ArrayAnyImpl *)thisExpr->runObject(ctx);
          BCR_VCHECK;
-         CPPIA_CHECK(thisVal);
+         checkArray(thisVal);
          int size = args[0]->runInt(ctx);
          BCR_VCHECK;
          thisVal->CALL(resize)(size);
@@ -522,7 +522,7 @@ struct ArrayBuiltinAny : public ArrayBuiltinBase
       {
          ArrayAnyImpl *thisVal = (ArrayAnyImpl *)thisExpr->runObject(ctx);
          BCR_VCHECK;
-         CPPIA_CHECK(thisVal);
+         checkArray(thisVal);
          thisVal->CALL(reverse)();
          return;
       }
@@ -530,7 +530,7 @@ struct ArrayBuiltinAny : public ArrayBuiltinBase
       {
          ArrayAnyImpl *thisVal = (ArrayAnyImpl *)thisExpr->runObject(ctx);
          BCR_VCHECK;
-         CPPIA_CHECK(thisVal);
+         checkArray(thisVal);
          int destElem = args[0]->runInt(ctx);
          BCR_VCHECK;
          Dynamic srcArray = args[1]->runObject(ctx);
@@ -709,13 +709,12 @@ struct ArrayBuiltinAny : public ArrayBuiltinBase
    // Compound assignment, ++ and --, insert and toString, which the JIT did
    //  not compile: a[i] op= val stored val alone, and the others did nothing
    //  (libhxcpp #468). They work as the interpreter does
+   template<bool KNOWN_NUMBER>
    static hx::Object * SLJIT_FUNC runAssign(ArrayAnyImpl *inArray, int inIndex, hx::Object *inValue)
    {
       TRY_NATIVE
       Dynamic orig = inArray->__GetItem(inIndex);
-      if (!orig.mPtr)
-         NullReference("Object", false);
-      return inArray->__SetItem(inIndex, applyAssign(orig, Dynamic(inValue))).mPtr;
+      return inArray->__SetItem(inIndex, applyAssign(orig, Dynamic(inValue), KNOWN_NUMBER)).mPtr;
       CATCH_NATIVE
       return 0;
    }
@@ -755,7 +754,7 @@ struct ArrayBuiltinAny : public ArrayBuiltinBase
       if (FUNC!=afBlit)
       {
          thisExpr->genCode(compiler,thisVal,etObject);
-         genNullReferenceExceptionCheck(compiler, thisVal);
+         genArrayCheck(compiler, thisVal);
       }
 
       switch(FUNC)
@@ -893,7 +892,7 @@ struct ArrayBuiltinAny : public ArrayBuiltinBase
                // this, inDestElement, inSourceArray, inSourceElement, inElementCount
                JitMultiArgs fargs(compiler, 5);
                thisExpr->genCode(compiler, fargs.arg(0,jtPointer), etObject);
-               genNullReferenceExceptionCheck(compiler, fargs.arg(0,jtPointer));
+               genArrayCheck(compiler, fargs.arg(0,jtPointer));
                args[0]->genCode(compiler, fargs.arg(1,jtInt), etInt);
                args[1]->genCode(compiler, fargs.arg(2,jtPointer), etObject);
                args[2]->genCode(compiler, fargs.arg(3,jtInt), etInt);
@@ -912,7 +911,8 @@ struct ArrayBuiltinAny : public ArrayBuiltinBase
                if (OP!=aoSet)
                {
                   args[1]->genCode(compiler, sJitArg2.as(jtPointer), etObject);
-                  compiler->callNative( (void *)runAssign, thisVal, index, sJitArg2.as(jtPointer));
+                  void *func = isKnownNumber(args[1]) ? (void *)runAssign<true> : (void *)runAssign<false>;
+                  compiler->callNative( func, thisVal, index, sJitArg2.as(jtPointer));
                   compiler->checkException();
                   compiler->convertReturnReg(etObject, inDest, destType);
                   break;
