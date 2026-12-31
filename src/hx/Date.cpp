@@ -34,7 +34,7 @@
 #include <CoreServices/CoreServices.h>
 #endif
 
-#if defined(IPHONE) || defined(APPLETV)
+#if defined(IPHONE)
 #include <QuartzCore/QuartzCore.h>
 #endif
 
@@ -74,7 +74,7 @@ double __hxcpp_time_stamp()
    double r =  mach_absolute_time() * time_scale;
    return mach_absolute_time() * time_scale;
 #else
-   #if defined(IPHONE) || defined(APPLETV)
+   #if defined(IPHONE)
       double t = CACurrentMediaTime();
    #elif defined(USE_CLOCK_GETTIME)
       // The collector's pause times and heap sizing take differences of these,

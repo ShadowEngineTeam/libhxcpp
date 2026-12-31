@@ -10,11 +10,6 @@
 <set name="HXCPP_PCRE_NO_JIT" value="1" if="emscripten" />
 <set name="HXCPP_PCRE_NO_JIT" value="1" if="iphoneos" />
 <set name="HXCPP_PCRE_NO_JIT" value="1" if="iphonesim" />
-<set name="HXCPP_PCRE_NO_JIT" value="1" if="appletvos" />
-<set name="HXCPP_PCRE_NO_JIT" value="1" if="appletvsim" />
-<set name="HXCPP_PCRE_NO_JIT" value="1" if="watchos" />
-<set name="HXCPP_PCRE_NO_JIT" value="1" if="watchsimulator" />
-<set name="HXCPP_PCRE_NO_JIT" value="1" if="winrt" />
 
 <files id="pcre2-8" tags="" >
   <depend files="hxcpp-depends"/>

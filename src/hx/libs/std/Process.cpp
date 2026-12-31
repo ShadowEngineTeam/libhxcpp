@@ -1,7 +1,7 @@
 #include <hxcpp.h>
 #include <hx/OS.h>
 
-#if !defined(HX_WINRT) && !defined(EPPC)
+#if !defined(EPPC)
 
 #ifdef NEKO_WINDOWS
 #   include <windows.h>
@@ -27,14 +27,14 @@
 #include <string>
 #include <chrono>
 #include <algorithm>
-#if !defined(HX_WINRT) && !defined(EPPC)
+#if !defined(EPPC)
 #ifdef NEKO_WINDOWS
 #include <atomic>
 #else
 #include <poll.h>
 #endif
 #endif
-#if !defined(HX_WINRT) && !defined(EPPC) && !defined(NEKO_WINDOWS) && !defined(__EMSCRIPTEN__) && !defined(HXCPP_SINGLE_THREADED_APP)
+#if !defined(EPPC) && !defined(NEKO_WINDOWS) && !defined(__EMSCRIPTEN__) && !defined(HXCPP_SINGLE_THREADED_APP)
 #define HX_PROCESS_REAPER
 #include <thread>
 #include "../../thread/Detach.hpp"
@@ -476,10 +476,6 @@ static int cloexecPipe(int outFds[2])
 
 Dynamic _hx_std_process_run( String cmd, Array<String> vargs, int inShowParam )
 {
-   #if defined(APPLETV) || defined(HX_APPLEWATCH)
-   return null();
-
-   #else
    vprocess *p = 0;
    bool isRaw = !vargs.mPtr;
 
@@ -778,7 +774,6 @@ Dynamic _hx_std_process_run( String cmd, Array<String> vargs, int inShowParam )
 
    return p;
 
-   #endif // not APPLETV/HX_APPLEWATCH
 }
 
 
@@ -1535,7 +1530,7 @@ Dynamic _hx_std_process_communicate( Dynamic handle, Array<unsigned char> input,
 }
 
 
-#else  // !HX_WINRT
+#else
 
 Dynamic _hx_std_process_run( String cmd, Array<String> vargs, int inShowParam ){ return null(); }
 int _hx_std_process_stdout_read( Dynamic handle, Array<unsigned char> buf, int pos, int len ) { return 0; }
@@ -1552,5 +1547,5 @@ void _hx_std_process_close( Dynamic handle ) { }
 void _hx_std_process_kill( Dynamic handle ) { }
 Dynamic _hx_std_process_communicate( Dynamic handle, Array<unsigned char> input, Float timeout, int maxOutput ) { return null(); }
 
-#endif // HX_WINRT
+#endif
 

@@ -4,9 +4,7 @@
 
 #include <stdlib.h>
 #include <time.h>
-#if defined(HX_WINRT) && !defined(__cplusplus_winrt)
-#include <windows.h>
-#elif defined(HX_WINDOWS)
+#if defined(HX_WINDOWS)
 #include <process.h>
 #else
 #include <unistd.h>
@@ -224,15 +222,7 @@ void Math_obj::__boot()
 #endif
 
 #if defined(HX_WINDOWS) && !defined(__BORLANDC__)
-  #if defined(HX_WINRT)
-   #if defined(__cplusplus_winrt)
-   int pid = Windows::Security::Cryptography::CryptographicBuffer::GenerateRandomNumber();
-   #else
-   int pid = GetCurrentProcessId();
-   #endif
-  #else
    int pid = _getpid();
-  #endif
 #else
    int pid = getpid();
 #endif  

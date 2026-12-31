@@ -47,7 +47,7 @@
    #include <sys/wait.h>
 #endif
 
-#if !defined(IPHONE) && !defined(APPLETV) && !defined(HX_APPLEWATCH)
+#if !defined(IPHONE)
    #ifdef NEKO_MAC
       #include <sys/syslimits.h>
       #include <limits.h>
@@ -55,9 +55,6 @@
    #endif
 #endif
 
-#if defined(HX_WINRT) && !defined(_XBOX_ONE)
-   #include <string>
-#endif
 
 #if defined(HX_ANDROID) || defined(NEKO_BSD)
  #include <sys/wait.h>
@@ -95,9 +92,6 @@ static HxMutex &hxEnvMutex()
 
 String _hx_std_get_env( String v )
 {
-   #ifdef HX_WINRT
-      return String();
-   #else
       // Copy the value out under the lock, and make the GC string after
       // releasing it: an allocation can start a collection, which would
       // wait forever for a thread blocked on this lock
@@ -132,7 +126,6 @@ String _hx_std_get_env( String v )
       if (!found)
          return String();
       return String::create(value.c_str(), (int)value.size());
-   #endif
 }
 
 /**
@@ -141,9 +134,7 @@ String _hx_std_get_env( String v )
 **/
 void _hx_std_put_env( String e, String v )
 {
-#ifdef HX_WINRT
-   // Do nothing
-#elif defined(NEKO_WINDOWS)
+#if defined(NEKO_WINDOWS)
    String set = e + HX_CSTRING("=") + (v != null() ? v : String(HX_CSTRING("")));
 
    // Convert before taking the lock - conversion can allocate, and an
@@ -280,9 +271,7 @@ bool _hx_std_set_time_locale( String l )
 **/
 String _hx_std_get_cwd()
 {
-   #ifdef HX_WINRT
-   return HX_CSTRING("ms-appdata:///local/");
-   #elif defined(EPPC)
+   #if defined(EPPC)
    return String();
    #else
 #ifdef NEKO_WINDOWS
@@ -319,7 +308,7 @@ String _hx_std_get_cwd()
 **/
 bool _hx_std_set_cwd( String d )
 {
-   #if !defined(HX_WINRT) && !defined(EPPC)
+   #if !defined(EPPC)
 #ifdef NEKO_WINDOWS
    // _wchdir also updates the drive's =X: variable, as the CRT and the other targets do
    bool ok = _wchdir(d.wchar_str()) == 0;
@@ -346,15 +335,12 @@ bool _hx_std_set_cwd( String d )
    <li>[Mac]</li>
    <li>[Android]</li>
    <li>[iOS]</li>
-   <li>[tvOS]</li>
    </ul>
    </doc>
 **/
 String _hx_std_sys_string()
 {
-#if defined(HX_WINRT)
-   return HX_CSTRING("WinRT");
-#elif defined(NEKO_WINDOWS)
+#if defined(NEKO_WINDOWS)
    return HX_CSTRING("Windows");
 #elif defined(NEKO_GNUKBSD)
    return HX_CSTRING("GNU/kFreeBSD");
@@ -366,8 +352,6 @@ String _hx_std_sys_string()
    return HX_CSTRING("BSD");
 #elif defined(IPHONE)
    return HX_CSTRING("iOS");
-#elif defined(APPLETV)
-   return HX_CSTRING("tvOS");
 #elif defined(NEKO_MAC)
    return HX_CSTRING("Mac");
 #elif defined(__EMSCRIPTEN__)
@@ -403,7 +387,7 @@ bool _hx_std_sys_is64()
 //  and the caller's own exit then stopped the process (libhxcpp #457)
 int _hx_std_sys_command( String cmd )
 {
-   #if defined(HX_WINRT) || defined(__EMSCRIPTEN__) || defined(EPPC) || defined(IPHONE) || defined(APPLETV) || defined(HX_APPLEWATCH)
+   #if defined(__EMSCRIPTEN__) || defined(EPPC) || defined(IPHONE)
    return -1;
    #else
    if( !cmd.raw_ptr() || !cmd.length )
@@ -770,9 +754,7 @@ double _hx_std_sys_time()
 **/
 double _hx_std_sys_cpu_time()
 {
-#if defined(HX_WINRT) && !defined(_XBOX_ONE)
-    return ((double)GetTickCount64()/1000.0);
-#elif defined(NEKO_WINDOWS)
+#if defined(NEKO_WINDOWS)
    FILETIME unused;
    FILETIME stime;
    FILETIME utime;
@@ -812,11 +794,7 @@ Array<String> _hx_std_sys_read_dir( String p )
    WIN32_FIND_DATAW d;
    HANDLE handle;
    hx::EnterGCFreeZone();
-  #if defined(HX_WINRT) && !defined(_XBOX_ONE)
-   handle = FindFirstFileExW(searchPath.c_str(), FindExInfoStandard, &d, FindExSearchNameMatch, NULL, 0);
-  #else
    handle = FindFirstFileW(searchPath.c_str(),&d);
-  #endif
    if( handle == INVALID_HANDLE_VALUE )
    {
       hx::ExitGCFreeZone();
@@ -880,9 +858,7 @@ Array<String> _hx_std_sys_read_dir( String p )
 **/
 String _hx_std_file_full_path( String path )
 {
-#if defined(HX_WINRT)
-   return path;
-#elif defined(NEKO_WINDOWS)
+#if defined(NEKO_WINDOWS)
    wchar_t buf[MAX_PATH+1];
    hx::strbuf wbuf;
    // A return larger than the buffer is the REQUIRED size - the buffer was
@@ -923,11 +899,7 @@ EM_JS(char *, hx_emscripten_exe_path, (), {
 **/
 String _hx_std_sys_exe_path()
 {
-#if defined(HX_WINRT) && defined(__cplusplus_winrt)
-   Windows::ApplicationModel::Package^ package = Windows::ApplicationModel::Package::Current;
-   Windows::Storage::StorageFolder^ installedLocation = package->InstalledLocation;
-   return(String::create(installedLocation->Path->Data()));
-#elif defined(NEKO_WINDOWS)
+#if defined(NEKO_WINDOWS)
    // A path that fills the buffer was cut short, so grow it and ask again:
    // a MAX_PATH buffer gave the first 259 characters of a longer path
    std::vector<wchar_t> path(MAX_PATH);
@@ -942,7 +914,7 @@ String _hx_std_sys_exe_path()
          return null();
       path.resize(path.size()*2);
    }
-#elif defined(NEKO_MAC) && !defined(IPHONE) && !defined(APPLETV) && !defined(HX_APPLEWATCH)
+#elif defined(NEKO_MAC) && !defined(IPHONE)
    char path[PATH_MAX+1];
    uint32_t path_len = PATH_MAX;
    if( _NSGetExecutablePath(path, &path_len) )
@@ -974,7 +946,7 @@ String _hx_std_sys_exe_path()
 #endif
 }
 
-#if !defined(IPHONE) && !defined(APPLETV) && !defined(HX_APPLEWATCH)
+#if !defined(IPHONE)
 #ifdef NEKO_MAC
 #include <crt_externs.h>
 #   define environ (*_NSGetEnviron())
@@ -992,7 +964,7 @@ extern char **environ;
 Array<String> _hx_std_sys_env()
 {
    Array<String> result = Array_obj<String>::__new();
-   #if defined(NEKO_WINDOWS) && defined(HX_SMART_STRINGS) && !defined(HX_WINRT)
+   #if defined(NEKO_WINDOWS) && defined(HX_SMART_STRINGS)
    // The narrow environ is in the ANSI code page, so read the wide block
    std::vector<std::wstring> entries;
    {
@@ -1017,7 +989,7 @@ Array<String> _hx_std_sys_env()
       result->push(String::create(entry.c_str(),(int)x));
       result->push(String::create(entry.c_str()+x+1,(int)(entry.size()-x-1)));
    }
-   #elif !defined(HX_WINRT)
+   #else
    // Copy the entries under the lock, build the GC strings after releasing
    // it (see _hx_std_get_env)
    std::vector<std::string> entries;
@@ -1065,7 +1037,7 @@ Array<String> _hx_std_sys_env()
 //  and the caller's own exit then stopped the process (libhxcpp #457)
 int _hx_std_sys_getch( bool b )
 {
-#if defined(HX_WINRT) || defined(__EMSCRIPTEN__) || defined(EPPC)
+#if defined(__EMSCRIPTEN__) || defined(EPPC)
    return 0;
 #elif defined(NEKO_WINDOWS)
    hx::AutoGCFreeZone zone;

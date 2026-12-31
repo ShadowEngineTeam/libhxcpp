@@ -495,7 +495,7 @@ class Setup
       }
       else if (inWhat=="msvc")
       {
-         setupMSVC(ioDefines, ioDefines.exists("HXCPP_M64"), ioDefines.exists("HXCPP_ARM64"), ioDefines.exists("winrt"));
+         setupMSVC(ioDefines, ioDefines.exists("HXCPP_M64"), ioDefines.exists("HXCPP_ARM64"));
       }
       else if (inWhat=="pdbserver")
       {
@@ -512,10 +512,6 @@ class Setup
       else if (inWhat=="emscripten")
       {
          setupEmscripten(ioDefines);
-      }
-      else if (inWhat=="nvcc")
-      {
-         BuildTool.setupNvcc();
       }
       else
       {
@@ -759,7 +755,7 @@ class Setup
       if (Log.verbose) Log.println("");
    }
 
-   public static function setupMSVC(ioDefines:Hash<String>, in64:Bool, inArm64:Bool, isWinRT:Bool)
+   public static function setupMSVC(ioDefines:Hash<String>, in64:Bool, inArm64:Bool)
    {
       var detectMsvc = !ioDefines.exists("NO_AUTO_MSVC") &&
                        !ioDefines.exists("HXCPP_MSVC_CUSTOM") &&
@@ -810,8 +806,6 @@ class Setup
       if (detectMsvc)
       {
         var extra:String = "";
-        if (isWinRT)
-            extra += "-winrt";
         if (inArm64)
             extra += "-arm64";
         else if (in64)

@@ -34,9 +34,7 @@ typedef int64_t __int64;
 #include <chrono>
 
 
-#ifdef HX_WINRT
-#define PRINTF WINRT_PRINTF
-#elif defined(HX_ANDROID) && !defined(HXCPP_EXE_LINK)
+#if defined(HX_ANDROID) && !defined(HXCPP_EXE_LINK)
 #define PRINTF(fmt, ...) __android_log_print(ANDROID_LOG_INFO, "trace", fmt, __VA_ARGS__);
 #else
 #define PRINTF printf
@@ -48,7 +46,7 @@ void __hx_stack_push_last_exception();
 int _hxcpp_argc = 0;
 char **_hxcpp_argv = 0;
 
-#if defined(HX_WINDOWS) && !defined(HX_WINRT)
+#if defined(HX_WINDOWS)
 
 // One argument as UTF-8, kept for the life of the program as main's own are
 static char *hxUtf8Argument(const wchar_t *inText, int inLength)
@@ -212,7 +210,7 @@ char **_hxcpp_windows_utf8_argv(int *ioArgc, char **inArgv)
 //  llvm-symbolizer to name the function. A platform without an unwinder
 //  here keeps nothing
 #if defined(HXCPP_NATIVE_EXCEPTION_STACK) && !defined(HXCPP_STACK_TRACE)
-   #if defined(HX_WINDOWS) && !defined(HX_WINRT)
+   #if defined(HX_WINDOWS)
       #define HX_NATIVE_STACK_WINDOWS
    #elif defined(__APPLE__)
       #define HX_NATIVE_STACK_UNWIND
@@ -747,7 +745,7 @@ void __hxcpp_stdlibs_boot()
     QueryPerformanceFrequency(&qpcFrequency);
 #endif
 
-   #if defined(HX_WINDOWS) && !defined(HX_WINRT)
+   #if defined(HX_WINDOWS)
    if (!AttachConsole(ATTACH_PARENT_PROCESS)) {
 
    } else if (GetConsoleWindow()) {
@@ -951,7 +949,7 @@ double  __time_stamp()
 #endif
 }
 
-#if defined(HX_WINDOWS) && !defined(HX_WINRT)
+#if defined(HX_WINDOWS)
 
 /*
 ISWHITE and ParseCommandLine are based on the implementation of the
@@ -1114,7 +1112,7 @@ LEADINGWHITE:
 
 
 #ifdef __APPLE__
- #if !defined(IPHONE) && !defined(APPLETV) && !defined(HX_APPLEWATCH)
+ #if !defined(IPHONE)
    extern "C" {
    extern int *_NSGetArgc(void);
    extern char ***_NSGetArgv(void);
@@ -1131,15 +1129,13 @@ Array<String> __get_args()
       return result;
    }
 
-   #ifdef HX_WINRT
-   // Do nothing
-   #elif defined(HX_WINDOWS)
+   #if defined(HX_WINDOWS)
    LPWSTR str =  GetCommandLineW();
    ParseCommandLine(str, result);
    #else
    #ifdef __APPLE__
 
-   #if !defined(IPHONE) && !defined(APPLETV) && !defined(HX_APPLEWATCH)
+   #if !defined(IPHONE)
    int argc = *_NSGetArgc();
    char **argv = *_NSGetArgv();
    for(int i=1;i<argc;i++)
@@ -1287,7 +1283,7 @@ static inline bool is_hex_string(const char *c)
 // Locale-independent strtod - the process locale is global mutable state
 // that host frameworks change after boot, which flips the decimal separator
 // and silently breaks parseFloat (see the matching helper in String.cpp)
-#if defined(HX_WINDOWS) && !defined(HX_WINRT)
+#if defined(HX_WINDOWS)
 static double hxStrtodC(const char *inStr, char **outEnd)
 {
    static _locale_t cLoc = _create_locale(LC_NUMERIC, "C");

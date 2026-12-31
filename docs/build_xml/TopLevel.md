@@ -18,7 +18,7 @@ The top-level nodes live inside an "xml" node, and can be:
 
 - *setup* - Used internally to call custom setup code to find SDKs etc.
   ```xml
-  <setup name="androidNdk|msvc|pdbserver|mingw|emscripten|nvcc" />
+  <setup name="androidNdk|msvc|pdbserver|mingw|emscripten" />
   ```
 
 - *echo* - Print value to console.  Good for debugging.
@@ -67,16 +67,6 @@ The top-level nodes live inside an "xml" node, and can be:
 - *pragma* - Only include build file once, even with multiple include statements.
   ```xml
   <pragma once="true" />
-  ```
-
-- *nvccflag* - Add flag to all nvcc compiles.
-  ```xml
-  <nvccflag name="?name" value="-IincludePath" />
-  ```
-
-- *nvcclinkflag* - Add flag when linking with nvcc code.
-  ```xml
-  <nvcclinkflag name="?name" value="-arch=sm_30" />
   ```
 
 - *files* - Define a file group, and set default tags.

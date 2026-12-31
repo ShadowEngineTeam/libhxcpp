@@ -11,13 +11,7 @@
 #include "hx/HeaderVersion.h"
 #endif
 
-#ifdef HX_WINRT
-
-#include <windows.h>
-#include <process.h>
-#include <mutex>
-
-#elif defined(_WIN32)
+#if defined(_WIN32)
 
 #undef _WIN32_WINNT
 #define _WIN32_WINNT 0x0600
@@ -59,11 +53,7 @@ struct HxMutex
    HxMutex()
    {
       mValid = true;
-      #ifdef HX_WINRT
-      InitializeCriticalSectionEx(&mCritSec,4000,0);
-      #else
       InitializeCriticalSection(&mCritSec);
-      #endif
    }
    ~HxMutex() { if (mValid) DeleteCriticalSection(&mCritSec); }
    void Lock() { EnterCriticalSection(&mCritSec); }
@@ -186,31 +176,19 @@ struct HxSemaphore
 {
    HxSemaphore()
    {
-      #ifdef HX_WINRT
-      mSemaphore = CreateEventEx(nullptr,nullptr,0,EVENT_ALL_ACCESS);
-      #else
       mSemaphore = CreateEvent(0,0,0,0);
-      #endif
    }
    ~HxSemaphore() { if (mSemaphore) CloseHandle(mSemaphore); }
    void Set() { SetEvent(mSemaphore); }
    void Wait()
    {
-      #ifdef HX_WINRT
-      WaitForSingleObjectEx(mSemaphore,INFINITE,false);
-      #else
       WaitForSingleObject(mSemaphore,INFINITE);
-      #endif
    }
     // Returns true on success, false on timeout
    bool WaitSeconds(double inSeconds)
    {
       DWORD waitMs = HxWaitMilliseconds(inSeconds);
-      #ifdef HX_WINRT
-      return WaitForSingleObjectEx(mSemaphore,waitMs,false) != WAIT_TIMEOUT;
-      #else
       return WaitForSingleObject(mSemaphore,waitMs) != WAIT_TIMEOUT;
-      #endif
    }
    void Reset() { ResetEvent(mSemaphore); }
    void Clean() { if (mSemaphore) CloseHandle(mSemaphore); mSemaphore = 0; }
@@ -410,14 +388,7 @@ struct HxSemaphore
 #endif
 
 
-#if defined HX_WINRT
-
-inline void HxSleep(unsigned int ms)
-{
-	::Sleep(ms);
-}
-
-#elif defined HX_WINDOWS
+#if defined HX_WINDOWS
 
 inline void HxSleep(unsigned int ms)
 {

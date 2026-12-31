@@ -83,11 +83,7 @@ Dynamic _hx_std_random_new()
    rnd *r = new rnd();
 
 #if defined(NEKO_WINDOWS)
-  #if defined(HX_WINRT) && defined(__cplusplus_winrt)
-   int pid = Windows::Security::Cryptography::CryptographicBuffer::GenerateRandomNumber();
-  #else
    int pid = GetCurrentProcessId();
-  #endif
 #elif defined(EPPC)
    int pid = 1;
 #else
@@ -95,9 +91,7 @@ Dynamic _hx_std_random_new()
 #endif
 
    unsigned int t;
-#ifdef HX_WINRT
-   t = (unsigned int)GetTickCount64();
-#elif defined(NEKO_WINDOWS)
+#if defined(NEKO_WINDOWS)
    t = GetTickCount();
 #elif defined(EPPC)
    time_t tod;

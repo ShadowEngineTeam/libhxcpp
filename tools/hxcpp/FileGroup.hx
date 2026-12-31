@@ -28,7 +28,6 @@ class FileGroup
    public var mRespectTimestamp:Bool;
    public var mCacheProject:String;
    public var mTags:String;
-   public var mNvcc:Bool;
    public var mAssembler:String;
    public var mObjPrefix:String;
    public var mCStandard:Null<Int>;
@@ -64,7 +63,6 @@ class FileGroup
       mUseCache = false;
       mRespectTimestamp = false;
       mCacheProject = "";
-      mNvcc = false;
       mTags = "haxe,static";
       mObjPrefix = "";
       return this;
@@ -232,7 +230,7 @@ class FileGroup
    //  so switching one of these reused objects built without it, and adding
    //  CPPIA_NO_JIT failed to link (libhxcpp #470)
    static var compileDefines = ["cppia_no_jit", "cppia_jit", "abi", "objc", "objc_arc", "stdlibcpp", "exe_link", "o3",
-      "legacy_macosx_sdk", "armv6", "rpi", "winrt", "nom32", "nom64", "no_shared_libs"];
+      "legacy_macosx_sdk", "armv6", "rpi", "nom32", "nom64", "no_shared_libs"];
 
    public function filterOptions(contents:String)
    {

@@ -726,8 +726,6 @@ void CriticalGCError(const char *inMessage)
    // Can't perfrom normal handling because it needs the GC system
    #ifdef ANDROID
    __android_log_print(ANDROID_LOG_ERROR, "HXCPP", "Critical Error: %s", inMessage);
-   #elif defined(HX_WINRT)
-      WINRT_LOG("HXCPP Critical Error: %s\n", inMessage);
    #else
    printf("Critical Error: %s\n", inMessage);
    #endif
@@ -1732,9 +1730,6 @@ __attribute__((noinline))
 void BadImmixAlloc()
 {
 
-   #ifdef HX_WINRT
-   WINRT_LOG("Bad local allocator - requesting memory from unregistered thread!");
-   #else
    #ifdef ANDROID
    __android_log_print(ANDROID_LOG_ERROR, "hxcpp",
    #else
@@ -1747,7 +1742,6 @@ void BadImmixAlloc()
    );
    #else
    );
-   #endif
    #endif
 
    DebuggerTrap();
@@ -9667,8 +9661,6 @@ int __hxcpp_gc_trace(hx::Class inClass,bool inPrint)
     #if  !defined(HXCPP_DEBUG)
        #ifdef ANDROID
        __android_log_print(ANDROID_LOG_ERROR, "hxcpp", "GC trace not enabled in release build.");
-       #elif defined(HX_WINRT)
-       WINRT_LOG("GC trace not enabled in release build.");
        #else
        printf("WARNING : GC trace not enabled in release build.\n");
        #endif

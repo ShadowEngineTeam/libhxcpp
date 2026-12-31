@@ -50,7 +50,6 @@ class File
    
    inline public function getCacheProject() return mGroup.getCacheProject();
 
-   public function isNvcc() return mGroup.mNvcc;
 
    public function isAsm() return mName.endsWith(".asm");
 

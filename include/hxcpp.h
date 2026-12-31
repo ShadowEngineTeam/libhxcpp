@@ -58,7 +58,7 @@
    #endif
 #endif
 
-#if defined(__EMSCRIPTEN__) || defined(IPHONE) || defined(APPLETV)
+#if defined(__EMSCRIPTEN__) || defined(IPHONE)
   #include <unistd.h>
   #include <cstdlib>
 #endif
@@ -139,12 +139,6 @@ typedef char HX_CHAR;
 #define HXCPP_CPPIA_CHECK_POINTER
 #endif
 
-#ifdef HX_WINRT
-
-#define WINRT_LOG(fmt, ...) {char buf[1024];sprintf_s(buf,1024,"****LOG: %s(%d): %s \n    [" fmt "]\n",__FILE__,__LINE__,__FUNCTION__, __VA_ARGS__);OutputDebugString(buf);}
-#define WINRT_PRINTF(fmt, ...) {char buf[2048];sprintf_s(buf,2048,fmt,__VA_ARGS__);OutputDebugString(buf);}
-
-#endif
 
 
 #ifdef BIG_ENDIAN

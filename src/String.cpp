@@ -56,7 +56,7 @@ using namespace hx;
 #endif
 #endif
 
-#if defined(HX_WINDOWS) && !defined(HX_WINRT)
+#if defined(HX_WINDOWS)
 
 static _locale_t hxCNumericLocale()
 {

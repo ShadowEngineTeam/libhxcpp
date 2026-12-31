@@ -19,11 +19,11 @@ static std::string &sgLastLoadError = *new std::string();
 #include <unistd.h>
 #endif
 
-#if (defined (IPHONE) || defined(__EMSCRIPTEN__) || defined(STATIC_LINK) || defined(APPLETV) ) && \
+#if (defined (IPHONE) || defined(__EMSCRIPTEN__) || defined(STATIC_LINK) ) && \
 	!defined(HXCPP_DLL_IMPORT) && (!defined(HXCPP_DLL_EXPORT) || defined(HXCPP_SCRIPTABLE) )
 #define HXCPP_NO_DYNAMIC_LOADING
-#elif !defined(ANDROID) && !defined(HX_WINRT) && !defined(IPHONE) && !defined(__EMSCRIPTEN__) && \
-	!defined(STATIC_LINK) && !defined(APPLETV)
+#elif !defined(ANDROID) && !defined(IPHONE) && !defined(__EMSCRIPTEN__) && \
+	!defined(STATIC_LINK)
 #define HXCPP_TRY_HAXELIB
 #endif
 
@@ -48,9 +48,6 @@ void hxFreeLibrary(Module) { }
 #include <windows.h>
 typedef HMODULE Module;
 
-#ifdef HX_WINRT
-Module hxLoadLibrary(String inLib) { return LoadPackagedLibrary(inLib.__WCStr(),0); }
-#else // Windows, not WinRT
 Module hxLoadLibrary(String inLib)
 {
    // LoadLibraryW looks for any relative path, ./std.ndll included, along
@@ -95,7 +92,6 @@ Module hxLoadLibrary(String inLib)
    }
    return result;
 }
-#endif
 
 void *hxFindSymbol(Module inModule, const char *inSymbol) { return (void *)GetProcAddress(inModule,inSymbol); }
 
@@ -110,7 +106,7 @@ typedef void *Module;
 Module hxLoadLibrary(String inLib)
 {
    int flags = RTLD_GLOBAL;
-   #if defined(HXCPP_RTLD_LAZY) || defined(IPHONE) || defined(__EMSCRIPTEN__) || defined(STATIC_LINK) || defined(APPLETV)
+   #if defined(HXCPP_RTLD_LAZY) || defined(IPHONE) || defined(__EMSCRIPTEN__) || defined(STATIC_LINK)
    flags |= RTLD_LAZY;
    #else
    flags |= RTLD_NOW;
@@ -126,17 +122,10 @@ Module hxLoadLibrary(String inLib)
    }
    if (gLoadDebug)
    {
-#ifdef HX_WINRT
-      if (result)
-         WINRT_LOG("Loaded : %s.\n", inLib.__CStr());
-      else
-         WINRT_LOG("Error loading library: (%s) %s\n", inLib.__CStr(), sgLastLoadError.c_str());
-#else
       if (result)
          printf("Loaded : %s.\n", inLib.__CStr());
       else
          printf("Error loading library: (%s) %s\n", inLib.__CStr(), sgLastLoadError.c_str());
-#endif
    }
    return result;
 }
@@ -517,17 +506,7 @@ static bool sgLibPathIsInit = false;
 String __hxcpp_get_bin_dir()
 {
    return
-#if defined(HX_WINRT)
-  #ifdef HXCPP_ARM64
-    HX_CSTRING("WinRTArm64");
-  #elif defined(HXCPP_ARMV7)
-    HX_CSTRING("WinRTArm");
-  #elif defined(HXCPP_M64)
-    HX_CSTRING("WinRT64");
-  #else
-    HX_CSTRING("WinRT");
-  #endif
-#elif defined(_WIN32)
+#if defined(_WIN32)
   #ifdef HXCPP_ARM64
     HX_CSTRING("WindowsArm64");
   #elif defined(HXCPP_ARMV7)
@@ -570,7 +549,7 @@ String __hxcpp_get_bin_dir()
 String __hxcpp_get_dll_extension()
 {
    return
-#if defined(_WIN32) || defined(HX_WINRT)
+#if defined(_WIN32)
     HX_CSTRING(".dll");
 #elif defined(IPHONEOS)
     HX_CSTRING(".ios.dylib");
@@ -680,7 +659,7 @@ static Module LoadCandidate(const String &inPath)
    if (module && hxFindSymbol(module,"__neko_entry_point") && !hxFindSymbol(module,"hx_set_loader"))
    {
       std::string file = inPath.utf8_str();
-      #if defined(_WIN32) && !defined(HX_WINRT)
+      #if defined(_WIN32)
       // A bare name was found somewhere on the search path: say where
       wchar_t wfile[MAX_PATH];
       DWORD len = GetModuleFileNameW(module, wfile, MAX_PATH);
@@ -726,22 +705,18 @@ void *__hxcpp_get_proc_address(String inLib, String full_name,bool inNdllProc,bo
    String module_name = inLib;
    #endif
 
-   #if defined(HX_WINRT) && defined(HXCPP_DEBUG)
-   gLoadDebug = true;
-   #elif defined(IPHONE) || defined(APPLETV)
+   #if defined(IPHONE)
    gLoadDebug = true;
    setenv("DYLD_PRINT_APIS","1",true);
 
-   #elif !defined(HX_WINRT)
+   #else
    gLoadDebug = gLoadDebug || getenv("HXCPP_LOAD_DEBUG");
    #endif
 
    if (!sgLibPathIsInit)
    {
       sgLibPathIsInit = true;
-      #ifndef HX_WINRT 
       sgLibPath.push_back( HX_CSTRING("./") );
-      #endif
       #ifdef HX_MACOS
       sgLibPath.push_back( HX_CSTRING("@executable_path/") );
       #endif
@@ -780,9 +755,7 @@ void *__hxcpp_get_proc_address(String inLib, String full_name,bool inNdllProc,bo
 
    if (!module && gLoadDebug)
    {
-      #ifdef HX_WINRT
-      WINRT_LOG("Searching for %s...\n", inLib.out_str(&convertBuf));
-      #elif defined(ANDROID)
+      #if defined(ANDROID)
        __android_log_print(ANDROID_LOG_INFO, "loader", "Searching for %s...", module_name.out_str(&convertBuf));
       #else
       printf("Searching for %s...\n", inLib.out_str(&convertBuf));
@@ -794,26 +767,16 @@ void *__hxcpp_get_proc_address(String inLib, String full_name,bool inNdllProc,bo
    sgLastLoadError.clear();
    sgRefusedLoad.clear();
 
-#ifdef HX_WINRT
-   for(int e=0; module==0 && e<1; e++) //only accept DLL
-#else
    for(int e=0; module==0 && e<3; e++)
-#endif
    {
       String extension = e==0 ? deviceExt : e==1 ? HX_CSTRING(".ndll") : HX_CSTRING("");
 
       for(int path=0;path<sgLibPath.size();path++)
       {
-         #ifdef HX_WINRT
-         String testPath = module_name + extension;
-         #else
          String testPath =  sgLibPath[path] +  module_name + extension;
-         #endif
          if (gLoadDebug)
          {
-            #ifdef HX_WINRT
-            WINRT_LOG(" try %s...\n", testPath.out_str(&convertBuf));
-            #elif !defined(ANDROID)
+            #if !defined(ANDROID)
             printf(" try %s...\n", testPath.out_str(&convertBuf));
             #else
             __android_log_print(ANDROID_LOG_INFO, "loader", "Try %s", testPath.out_str(&convertBuf));
@@ -824,9 +787,7 @@ void *__hxcpp_get_proc_address(String inLib, String full_name,bool inNdllProc,bo
          {
             if (gLoadDebug)
             {
-               #ifdef HX_WINRT
-               WINRT_LOG("Found %s\n", testPath.out_str(&convertBuf));
-               #elif !defined(ANDROID)
+               #if !defined(ANDROID)
                printf("Found %s\n", testPath.out_str(&convertBuf));
                #else
                __android_log_print(ANDROID_LOG_INFO, "loader", "Found %s", testPath.out_str(&convertBuf));

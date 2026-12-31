@@ -56,7 +56,7 @@ void CommonInitAlloc()
     // But just to be pedantic let's use sscanf which is the only "official" way to do this in C++11.
     // C++17 gives us std::charconv but I haven't twisted enough arms yet to have 17 be the minimum version.
 
-   #if !defined(HX_WINRT) && !defined(__SNC__) && !defined(__ORBIS__)
+   #if !defined(__SNC__) && !defined(__ORBIS__)
    const char *minimumWorking{ getenv("HXCPP_MINIMUM_WORKING_MEMORY") };
    if (minimumWorking && *minimumWorking)
    {

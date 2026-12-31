@@ -39,7 +39,7 @@
       #define HXCPP_CAPTURE_ARM
    #endif
 #else
-   #if (defined(HX_WINDOWS) && !defined(HX_WINRT) || defined(_XBOX_ONE)) && defined(HXCPP_M64) && defined(_M_X64)
+   #if (defined(HX_WINDOWS) || defined(_XBOX_ONE)) && defined(HXCPP_M64) && defined(_M_X64)
       #define HXCPP_CAPTURE_x64
    #elif defined(HX_WINDOWS) && !defined(HXCPP_M64)
       #define HXCPP_CAPTURE_x86

@@ -23,7 +23,7 @@
 // Where address space can be reserved, a script stack reserves its whole size
 //  and commits memory as frames reach it. Elsewhere it is allocated outright
 #ifdef HXCPP_SCRIPTABLE
-#if defined(HX_WINDOWS) && !defined(HX_WINRT)
+#if defined(HX_WINDOWS)
 #define HX_RESERVE_SCRIPT_STACK
 #elif defined(__linux__) || defined(__APPLE__)
 #include <sys/mman.h>
@@ -33,9 +33,7 @@
 
 
 
-#ifdef HX_WINRT
-#define DBGLOG WINRT_LOG
-#elif defined(ANDROID)
+#if defined(ANDROID)
 #include <android/log.h>
 #define DBGLOG(...) __android_log_print(ANDROID_LOG_INFO, "HXCPP", __VA_ARGS__)
 #else
@@ -112,7 +110,7 @@ static void CriticalErrorHandler(String inErr, bool allowFixup)
 
     DBGLOG("Critical Error: %s\n", inErr.utf8_str());
 
-#if defined(HX_WINDOWS) && !defined(HX_WINRT)
+#if defined(HX_WINDOWS)
     // Looked up here rather than imported, since importing user32 makes
     // every program load it at startup, which costs about a millisecond
     typedef int (WINAPI *MessageBoxFunc)(HWND, LPCSTR, LPCSTR, UINT);
@@ -187,7 +185,7 @@ static void PrintEscaped(const char *inLine)
    printf("%s\n", inLine);
 }
 
-#if defined(HX_WINDOWS) && !defined(HX_WINRT)
+#if defined(HX_WINDOWS)
 // A program linked for the Windows subsystem, as HX_WIN_MAIN's are, has no
 //  console to print to, so its main shows a message box instead
 static bool IsWindowsSubsystem()
@@ -299,7 +297,7 @@ HX_TERMINATE_NOINLINE static void ReportEscapedException(const std::exception_pt
    PrintEscaped("The exception escaped through native code, ending the process");
    fflush(stdout);
 
-#if defined(HX_WINDOWS) && !defined(HX_WINRT)
+#if defined(HX_WINDOWS)
    if (IsWindowsSubsystem())
    {
       typedef int (WINAPI *MessageBoxFunc)(HWND, LPCSTR, LPCSTR, UINT);

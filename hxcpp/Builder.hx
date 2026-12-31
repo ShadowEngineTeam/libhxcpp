@@ -119,7 +119,7 @@ class Builder
             switch(target)
             {
                case "linux":
-                  if (wantLinux32())
+                  if (wantLinux32() || archs.contains("m32"))
                      validArchs.set("m32", ["-D"+target, "-DHXCPP_M32"].concat(staticFlags) );
                   validArchs.set("m64", ["-D"+target, "-DHXCPP_M64"].concat(staticFlags) );
                   validArchs.set("armv7", ["-D"+target, "-DHXCPP_ARMV7"].concat(staticFlags) );
@@ -130,11 +130,14 @@ class Builder
                      validArchs.set("m32", ["-D"+target, "-DHXCPP_M32"].concat(staticFlags) );
                   validArchs.set("m64", ["-D"+target, "-DHXCPP_M64"].concat(staticFlags) );
 
+                  if (archs.contains("arm64"))
+                     validArchs.set("arm64", ["-Dmac", "-DHXCPP_ARM64"].concat(staticFlags) );
+
                case "windows":
                   validArchs.set("m32", ["-D"+target, "-DHXCPP_M32"].concat(staticFlags) );
-                  if (wantWindows64())
+                  if (wantWindows64() || archs.contains("m64"))
                      validArchs.set("m64", ["-D"+target, "-DHXCPP_M64"].concat(staticFlags) );
-                  if (wantWindowsArm64())
+                  if (wantWindowsArm64() || archs.contains("arm64"))
                      validArchs.set("arm64", ["-D"+target, "-DHXCPP_ARM64"].concat(staticFlags) );
 
                case "msvc":
@@ -161,8 +164,9 @@ class Builder
                   validArchs.set("armv7", ["-Diphoneos", "-DHXCPP_ARMV7"].concat(staticFlags) );
                   validArchs.set("armv7s", ["-Diphoneos", "-DHXCPP_ARMV7S"].concat(staticFlags) );
                   validArchs.set("arm64", ["-Diphoneos", "-DHXCPP_ARM64", "-DHXCPP_M64"].concat(staticFlags) );
-                  //validArchs.push("armv64");
-                  validArchs.set("x86", ["-Diphonesim"].concat(staticFlags) );
+                  if (archs.contains("simarm64"))
+                     validArchs.set("simarm64", ["-Diphonesim", "-DHXCPP_ARM64", "-DHXCPP_M64"].concat(staticFlags) );
+                  validArchs.set("x86", ["-Diphonesim", "-DHXCPP_X86"].concat(staticFlags) );
                   validArchs.set("x86_64", ["-Diphonesim", "-DHXCPP_M64"].concat(staticFlags) );
 
                case "android":
@@ -286,14 +290,14 @@ class Builder
       var link = allowStatic() && allowNdll() ? "[link-]" : "";
       Sys.println("Usage : neko build.n [clean] " + link +
                   "target[-arch][-arch] ...] [-debug] [-verbose] [-D...]");
-      Sys.println("  target  : ios, android, windows, linux, mac, mingw, tvos");
+      Sys.println("  target  : ios, android, windows, linux, mac, mingw, emscripten");
       Sys.println("            default (=current system)");
       if (link!="")
       {
          Sys.println("  link    : ndll- or static-");
          Sys.println("            (none specified = both link types, mingw static only");
       }
-      Sys.println("  arch    : -armv5 -armv6 -armv7 -arm64 -x86 -x86_64 -m32 -m64");
+      Sys.println("  arch    : -armv5 -armv6 -armv7 -arm64 -simarm64 -x86 -x86_64 -m32 -m64");
       Sys.println("            (none specified = all valid architectures");
       Sys.println("  -D...   : defines passed to hxcpp build system");
       if (link!="")

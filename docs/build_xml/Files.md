@@ -73,11 +73,6 @@ The files node defines a group of files that all share the same attributes, incl
     + name, value = add 2 flags when compiling
     + value = add 1 flag when compiling
 
-- *nvcc* - This group is compiled with nvcc.
-  ```xml
-  <nvcc />
-  ```
-
 - *objprefix* - An id prepended to generated obj name to allow alphabetical grouping of similar objs.
   ```xml
   <objprefix value="prefix" />

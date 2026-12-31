@@ -1,0 +1,4 @@
+zlib-ng/zlib-ng 2.3.90, imported in libhxcpp commit 717acf7e.
+
+arch/x86/x86_features.c and .h detect BMI1. functable.c requires BMI1 and BMI2 for
+the AVX2 path and SSE4.1 for the PCLMUL CRC path to match the compiler flags.

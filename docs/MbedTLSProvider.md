@@ -1,7 +1,7 @@
 Sharing mbedTLS with a library
 ==============================
 
-libhxcpp builds Haxe's TLS (`sys.ssl`, and `haxe.Http` with https) on its own copy of mbedTLS. A library that bundles mbedTLS too, such as Lime, would put a second copy into the same app. In a static build (iOS, tvOS, or any `static_link` build) the library can offer its copy instead, and libhxcpp then builds its TLS on that one, so the app links a single mbedTLS.
+libhxcpp builds Haxe's TLS (`sys.ssl`, and `haxe.Http` with https) on its own copy of mbedTLS. A library that bundles mbedTLS too, such as Lime, would put a second copy into the same app. In a static build (iOS or any `static_link` build) the library can offer its copy instead, and libhxcpp then builds its TLS on that one, so the app links a single mbedTLS.
 
 This works because libhxcpp's TLS code is compiled while the app is built, after the library's own code, so it can adapt to whichever mbedTLS the library ships. Nothing is fixed in advance, and the library can still be shipped prebuilt.
 

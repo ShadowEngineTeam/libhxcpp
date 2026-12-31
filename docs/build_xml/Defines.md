@@ -45,7 +45,7 @@ Defines affecting how the code is compiled.  These can be on the command line wh
 | *HXCPP_CATCH_SEGV*      | Turn a segmentation fault into a Haxe exception (a signal handler, or an SEH translator with MSVC), set up on each thread |
 | *HXCPP_SIGNAL_THROW*    | Convert memory errors to Haxe exceptions without extra code |
 | *HXCPP_STRICT_CASTS*    | Throw on a failed cast instead of producing null |
-| *HXCPP_PCRE_JIT*        | Use PCRE2's JIT for EReg, 3-5x faster. A match that runs out of JIT stack is retried on the interpreter. Ignored on iOS, tvOS, watchOS and Emscripten |
+| *HXCPP_PCRE_JIT*        | Use PCRE2's JIT for EReg, 3-5x faster. A match that runs out of JIT stack is retried on the interpreter. Ignored on iOS and Emscripten |
 | *HXCPP_SSL_NO_TICKETS*  | Build TLS servers without RFC 5077 session tickets |
 | *hxcpp_mbedtls_provider* | Set by a library that bundles mbedTLS, to its provider file: static builds then build sys.ssl on that copy instead of libhxcpp's own (docs/MbedTLSProvider.md) |
 | *HXCPP_TRACY*           | Build with the Tracy profiler. Add HXCPP_TRACY_MEMORY to record allocations, HXCPP_TRACY_INCLUDE_CALLSTACKS for call stacks, HXCPP_TRACY_ON_DEMAND to profile only while a viewer is connected, HXCPP_TRACY_NO_EXIT to wait for the viewer before exiting, and HXCPP_TRACY_TIMER_FALLBACK where the CPU has no invariant TSC (some virtual machines) |
@@ -105,7 +105,6 @@ Defines affecting target architecture.
 | *HXCPP_ARMV7S*          | Compile arm-based devices for armv7s |
 | *HXCPP_LINUX_ARMV7*     | Run on a linux ARMv7 device |
 | *HXCPP_LINUX_ARM64*     | Run on a linux ARM64 device |
-| *winrt*                 | Compile for windowsRt/windows UWP |
 | *android*               | Compile for android |
 | *HXCPP_ANDROID_PLATFORM* | Specify the android platform for NDK compilation |
 | *ANDROID_NDK_ROOT*      | Specify the location of the android NDK toolchain |
@@ -114,10 +113,6 @@ Defines affecting target architecture.
 | *HXCPP_X86_64*          | Compile android for x86 architecture (64-bit) |
 | *iphoneos*              | Compile for iphone iOS |
 | *iphonesim*             | Compile for iphone simulator |
-| *appletvos*             | Compile for apple tvOS |
-| *appletvsim*            | Compile for apple tvOS simulator |
-| *watchos*               | Compile for apple watchOS |
-| *watchsimulator*        | Compile for apple watchOS simulator |
 | *webos*                 | Compile for webOS |
 | *tizen*                 | Compile for Tizen |
 | *blackberry*            | Compile for Blackberry |

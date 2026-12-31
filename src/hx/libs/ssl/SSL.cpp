@@ -18,7 +18,7 @@ typedef int SOCKET;
 #if defined(NEKO_MAC)
 #include <Security/Security.h>
 #endif
-#if defined(IPHONE) || defined(APPLETV)
+#if defined(IPHONE)
 #include <CoreFoundation/CoreFoundation.h>
 #endif
 
@@ -852,8 +852,8 @@ static int verify_callback(void* param, mbedtls_x509_crt *crt, int depth, uint32
 	CertCloseStore(store, 0);
 	return 0;
 }
-#elif defined(IPHONE) || defined(APPLETV)
-// iOS and tvOS have no root store to load, so when mbedTLS cannot trust a chain the
+#elif defined(IPHONE)
+// iOS has no root store to load, so when mbedTLS cannot trust a chain the
 // system judges it, and only that judgement replaces mbedTLS's: a wrong hostname, an
 // expired certificate or a bad signature stays an error. mbedTLS reports the untrusted
 // top of the chain first and the leaf last, so the decision waits for the leaf.
@@ -903,7 +903,7 @@ static int verify_callback(void* param, mbedtls_x509_crt *crt, int depth, uint32
 		return MBEDTLS_ERR_X509_FATAL_ERROR;
 
 	bool trusted;
-	if (__builtin_available(iOS 12.0, tvOS 12.0, *)) {
+	if (__builtin_available(iOS 12.0, *)) {
 		trusted = SecTrustEvaluateWithError(trust, NULL);
 	} else {
 		SecTrustResultType result;
@@ -929,7 +929,7 @@ Dynamic _hx_ssl_conf_new( bool server ) {
 		conf->destroy();
 		ssl_error( ret );
 	}
-#if defined(NEKO_WINDOWS) || defined(IPHONE) || defined(APPLETV)
+#if defined(NEKO_WINDOWS) || defined(IPHONE)
 	mbedtls_ssl_conf_verify(conf->c, verify_callback, NULL);
 #endif
 	// No version floor to set: mbedTLS 3 speaks TLS 1.2 and 1.3 only, and the
@@ -1071,7 +1071,7 @@ Dynamic _hx_ssl_cert_load_defaults(){
 	}
 	if( chain != NULL )
 		return chain;
-#elif defined(NEKO_MAC) && !defined(IPHONE) && !defined(APPLETV)
+#elif defined(NEKO_MAC) && !defined(IPHONE)
 	sslcert *chain = NULL;
 
 	// The system's root certificates. Every CF object copied here is
@@ -1098,7 +1098,7 @@ Dynamic _hx_ssl_cert_load_defaults(){
 	if( result ) CFRelease( result );
 	if( chain != NULL )
 		return chain;
-#elif defined(IPHONE) || defined(APPLETV)
+#elif defined(IPHONE)
 	// An empty chain, so that verification runs and verify_callback asks the system
 	sslcert *chain = new sslcert();
 	chain->create( NULL );

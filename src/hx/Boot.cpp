@@ -1,9 +1,7 @@
 #include <hxcpp.h>
 #include <hxMath.h>
 
-#ifdef HX_WINRT
-#include<Roapi.h>
-#elif defined(HX_WINDOWS)
+#if defined(HX_WINDOWS)
 #include <windows.h>
 #endif
 namespace hx
@@ -15,9 +13,6 @@ void InstallTerminateHandler();
 void Boot()
 {
    //__hxcpp_enable(false);
-   #ifdef HX_WINRT
-   HRESULT hr = ::RoInitialize(  RO_INIT_MULTITHREADED );
-   #endif
 
    __hxcpp_stdlibs_boot();
    Object::__boot();
@@ -32,7 +27,7 @@ void Boot()
    // Reports a Haxe exception that no catch takes before the process ends
    InstallTerminateHandler();
 
-   #if !defined(HXCPP_SINGLE_THREADED_APP) && !defined(HX_WINRT)
+   #if !defined(HXCPP_SINGLE_THREADED_APP)
    // Other threads stop running Haxe code once the process starts to exit.
    //  A DLL's atexit handlers run as it is detached, when the process has
    //  already ended the other threads, perhaps one holding the lock this takes

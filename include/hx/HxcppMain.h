@@ -35,28 +35,6 @@
       hxcpp_main();
    }
 
-#elif defined(HX_WINRT) && defined(__cplusplus_winrt)
-
-   #include <Roapi.h>
-   [ Platform::MTAThread ]
-   int main(Platform::Array<Platform::String^>^)
-   {
-      HX_TOP_OF_STACK
-      RoInitialize(RO_INIT_MULTITHREADED);
-      hx::Boot();
-      try
-      {
-         __boot_all();
-         __hxcpp_main();
-      }
-      catch (Dynamic e)
-      {
-         __hx_dump_stack();
-         return -1;
-      }
-      return 0;
-   }
-
 #else
 
    #if defined(HX_WIN_MAIN) && !defined(_WINDOWS_)
@@ -77,12 +55,12 @@
 
    extern int _hxcpp_argc;
    extern char **_hxcpp_argv;
-   #if defined(HX_WINDOWS) && !defined(HX_WINRT)
+   #if defined(HX_WINDOWS)
    char **_hxcpp_windows_utf8_argv(int *ioArgc, char **inArgv);
    #endif
    int main(int argc,char **argv)
    {
-      #if defined(HX_WINDOWS) && !defined(HX_WINRT)
+      #if defined(HX_WINDOWS)
       // The C runtime's arguments are in the ANSI code page, and Sys.args()
       // reads _hxcpp_argv as UTF-8
       argv = _hxcpp_windows_utf8_argv(&argc, argv);

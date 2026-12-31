@@ -27,14 +27,8 @@
 
 <set name="USE_PRECOMPILED_HEADERS" value="msvc" unless="NO_PRECOMPILED_HEADERS" />
 
-<section if="winrt">
-   <set name="ABI" value="-ZW" unless="ABI" />
-   <set name="C_ABI" value="-MD" />
-</section>
-<section unless="winrt">
-   <set name="ABI" value="-MT" unless="ABI" />
-   <set name="C_ABI" value="${ABI}" />
-</section>
+<set name="ABI" value="-MT" unless="ABI" />
+<set name="C_ABI" value="${ABI}" />
 <set name="CPP_ABI" value="${ABI}" />
 
 <set name="OBJCACHE" value="-c" if="HXCPP_COMPILE_CACHE"/>
@@ -46,8 +40,7 @@
 
 <set name="SUBSYSTEM_VER" value=",6.02" if="HXCPP_ARM64" />
 
-<set name="MSVC_OBJ_DIR" value="obj/msvc${MSVC_VER}${OBJEXT}${OBJCACHE}${XPOBJ}" unless="winrt" />
-<set name="MSVC_OBJ_DIR" value="obj/msvc${MSVC_VER}-rt${OBJEXT}${OBJCACHE}${XPOBJ}" if="winrt" />
+<set name="MSVC_OBJ_DIR" value="obj/msvc${MSVC_VER}${OBJEXT}${OBJCACHE}${XPOBJ}" />
 
 <set name="MACHINE" value="x86" />
 <set name="MACHINE" value="x64" if="HXCPP_M64" unless="HXCPP_ARM64" />
@@ -55,8 +48,6 @@
 
 <!-- Seem vc does not know how to start its own pdbserver in 64 bit mode -->
 <setup name="pdbserver" if="HXCPP_DEBUG_LINK HXCPP_HACK_PDBSRV HXCPP_FORCE_PDB_SERVER" />
-
-<set name="MSVC_ARCH" value="SSE2" unless="HXCPP_M64" />
 
 <set name="HXCPP_LTCG_INCREMENTAL" value="1" if="HXCPP_OPTIMIZE_LINK_INCREMENTAL"/>
 
@@ -84,9 +75,6 @@
   <!-- <flag value = "/analyze-" /> -->
   <flag value = "/WX-" />
   <flag value = "/fp:precise" />
-  <flag value = "-DWINAPI_FAMILY=WINAPI_FAMILY_APP" if="winrt" />
-  <flag value = "-DHX_WINRT" if="winrt" />
-  <flag value = "-errorReport:prompt" if="winrt" />
 
   <cflag value="${C_ABI}" />
   <cppflag value="${CPP_ABI}" />
@@ -123,8 +111,7 @@
   <flag value="-c"/>
   <section unless="HXCPP_NO_SEGV_HANDLING">
     <flag value="-EHa" if="HXCPP_CATCH_SEGV" />
-    <flag value="-EHs" unless="HXCPP_CATCH_SEGV || winrt"/>
-    <flag value="-EHsc" if="winrt" unless="HXCPP_CATCH_SEGV" />
+    <flag value="-EHs" unless="HXCPP_CATCH_SEGV"/>
   </section>
   <flag value="-GS-"/>
   <!-- cl takes one sanitizer per flag, and only address and fuzzer. Its fuzzer
@@ -191,7 +178,7 @@
   <libpathflag value="-libpath:"/>
 </linker>
 
-<linker id="exe" exe="link.exe" unless="winrt">
+<linker id="exe" exe="link.exe">
   <exe name="${LINK_EXE}" />
   <fromfile value="@"/>
   <flag value="-nologo"/>
@@ -230,30 +217,6 @@
 
 
 
-<linker id="exe" exe="link.exe" if="winrt">
-  <exe name="${LINK_EXE}" />
-  <fromfile value="@"/>
-  <flag value="-nologo"/>
-  <flag value="-winsysroot:${HXCPP_MSVC_ROOT}" if="HXCPP_MSVC_LLVM HXCPP_MSVC_ROOT" />
-  <flag value="-machine:${MACHINE}"/>
-  <flag value="-debug" if="HXCPP_DEBUG_LINK" unless="HXCPP_FAST_LINK"/>
-  <flag value="-debug:fastlink" if="HXCPP_FAST_LINK HXCPP_DEBUG_LINK"/>
-  <flag value="-LTCG" if="HXCPP_OPTIMIZE_LINK" unless="debug || HXCPP_LTCG_INCREMENTAL"/>
-  <flag value="-LTCG:INCREMENTAL" if="HXCPP_LTCG_INCREMENTAL" unless="debug"/>
-  <flag value="-subsystem:windows" />
-  <flag value="-MANIFEST:NO" />
-  <flag value="-WINMD" />
-  <flag value="-APPCONTAINER" />
-  <flag value="-WINMDFILE:${MSVC_OBJ_DIR}/app.winmd" />
-  <flag value="-DYNAMICBASE" />
-  <flag value="-NXCOMPAT" />
-  <flag value="-libpath:lib"/>
-  <libpathflag value="-libpath:"/>
-  <flag value="user32.lib"/>
-  <ext value=".exe"/>
-  <outflag value="-out:"/>
-</linker>
-
 <linker id="static_link" exe="lib.exe" if="windows">
   <exe name="${LIB_EXE}" />
   <flag value="-LTCG" if="HXCPP_OPTIMIZE_LINK" unless="debug || HXCPP_LTCG_INCREMENTAL"/>
@@ -261,7 +224,6 @@
   <fromfile value="@"/>
   <flag value="-nologo"/>
   <flag value="-winsysroot:${HXCPP_MSVC_ROOT}" if="HXCPP_MSVC_LLVM HXCPP_MSVC_ROOT" />
-  <flag value="-IGNORE:4264" if="winrt" />
   <ext value="${LIBEXT}"/>
   <outflag value="-out:"/>
 </linker>

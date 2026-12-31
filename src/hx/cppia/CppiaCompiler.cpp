@@ -18,7 +18,7 @@ namespace hx
 // On Apple Silicon, MAP_JIT memory is either writable or executable for the
 // current thread, never both: generating or freeing code makes it writable for
 // that long, and executable again before anything runs it. sljit's allocator
-// switches it itself on macOS, but not on iOS and tvOS, and its alloc_chunk
+// switches it itself on macOS, but not on iOS, and its alloc_chunk
 // leaves the thread on writable.
 struct JitWritable
 {
@@ -27,7 +27,7 @@ struct JitWritable
    static void set(bool inWritable)
    {
       #ifdef HX_JIT_WRITE_PROTECT
-      if (__builtin_available(macOS 11.0, iOS 14.0, tvOS 14.0, *))
+      if (__builtin_available(macOS 11.0, iOS 14.0, *))
          pthread_jit_write_protect_np(inWritable ? 0 : 1);
       #endif
    }

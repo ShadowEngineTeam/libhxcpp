@@ -47,7 +47,7 @@ class Pgo
          Log.error("HXCPP_PGO cannot be combined with HXCPP_FAST_LINK");
 
       var toolchain = defines.get("toolchain");
-      if (toolchain=="msvc" && !defines.exists("winrt") && !defines.exists("HXCPP_MSVC_LLVM"))
+      if (toolchain=="msvc" && !defines.exists("HXCPP_MSVC_LLVM"))
          family = "msvc";
       else if (toolchain=="mac" && !defines.exists("xcompile"))
          family = "clang";

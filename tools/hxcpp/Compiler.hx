@@ -20,11 +20,10 @@ private class FlagInfo
       flag = inFlag;
       tag = inTag;
    }
-   public function add(args:Array<String>, inFilter:Array<String>)
+   public function add(args:Array<String>, inFilter:Array<String>, showTags:Bool=false)
    {
-      var allowSpace = inFilter.indexOf("nvcc")<0;
-      if ((tag==""&&allowSpace) || inFilter.indexOf(tag)>=0)
-         args.push(flag);
+      if (tag=="" || inFilter.indexOf(tag)>=0)
+         args.push(showTags ? toString() : flag);
    }
    public function toString():String
    {
@@ -49,7 +48,6 @@ class Compiler
 
    private var mFlags:Array<FlagInfo>;
    public var mCFlags:Array<String>;
-   public var mNvccFlags:Array<String>;
    public var mMMFlags:Array<String>;
    public var mCPPFlags:Array<String>;
    public var mOBJCFlags:Array<String>;
@@ -94,7 +92,6 @@ class Compiler
    {
       mFlags = [];
       mCFlags = [];
-      mNvccFlags = [];
       mCPPFlags = [];
       mOBJCFlags = [];
       mMMFlags = [];
@@ -111,14 +108,6 @@ class Compiler
       mExt = ".o";
       mCached = false;
       mRcFlags = [];
-   }
-
-   public function getFlagStrings()
-   {
-      var result = new Array<String>();
-      for(f in mFlags)
-         result.push( f.toString() );
-      return result;
    }
 
    public function addFlag(inFlag:String, inTag:String)
@@ -237,13 +226,13 @@ class Compiler
    }
 
 
-   public function getCompilerDefines(inTags:String)
+   public function getCompilerDefines(inTags:String, showTags:Bool=false)
    {
       var args = new Array<String>();
       var tagFilter = inTags.split(",");
       addOptimTags(tagFilter);
       for(flag in mFlags)
-         flag.add(args,tagFilter);
+         flag.add(args,tagFilter,showTags);
       return args;
    }
 
@@ -260,11 +249,9 @@ class Compiler
 
    public function getArgs(inFile:File)
    {
-      var nvcc = inFile.isNvcc();
       var asm = inFile.isAsm();
       var isRc = mRcExe!=null && inFile.isResource();
-      var args = nvcc ? inFile.mGroup.mCompilerFlags.concat( BuildTool.getNvccFlags() ) :
-                       inFile.mCompilerFlags.concat(inFile.mGroup.mCompilerFlags);
+      var args = inFile.mCompilerFlags.concat(inFile.mGroup.mCompilerFlags);
       // armasm takes none of cl's options, so its files get the asm flags only
       if (asm && isArmasm(inFile.getAsmExe(mAsmExe)))
          args = [];
@@ -289,8 +276,6 @@ class Compiler
       // The toolchain's asm flags are for its own assembler (ml, ml64), and NASM refuses them
       if (asm && !isNasm(inFile.getAsmExe(mAsmExe)))
          args = args.concat(mAsmFlags);
-      else if (nvcc)
-         args = args.concat(mNvccFlags);
       else if (isRc)
          args = args.concat(mRcFlags);
       else if (ext=="c")
@@ -332,8 +317,6 @@ class Compiler
    {
       if (inFile.isAsm())
          return inFile.getAsmExe(mAsmExe);
-      if (inFile.isNvcc())
-         return BuildTool.getNvcc();
       return mRcExe!=null && inFile.isResource() ? mRcExe : mExe;
    }
 
@@ -347,7 +330,7 @@ class Compiler
    //  Null for one that cannot, and for a file whose own flags ask for them
    function getIncludesArgs(inFile:File, inOutput:String):Array<String>
    {
-      if (inFile.isNvcc() || inFile.isAsm() || (mRcExe!=null && inFile.isResource()))
+      if (inFile.isAsm() || (mRcExe!=null && inFile.isResource()))
          return null;
       return getGroupIncludesArgs(inFile.mCompilerFlags.concat(inFile.mGroup.mCompilerFlags), inOutput);
    }
@@ -470,7 +453,7 @@ class Compiler
    // Whether inFile is compiled with its group's precompiled header
    function usesPch(inFile:File)
    {
-      if (!inFile.mGroup.isPrecompiled() || inFile.isNvcc() || inFile.isAsm() || (mRcExe!=null && inFile.isResource()))
+      if (!inFile.mGroup.isPrecompiled() || inFile.isAsm() || (mRcExe!=null && inFile.isResource()))
          return false;
       // The precompiled header is built with the group's standard, and a file
       //  with its own cannot use it: MSVC and clang both refuse (libhxcpp #472)
@@ -602,9 +585,8 @@ class Compiler
    {
       var obj_name = getObjName(inFile);
       var args = getArgs(inFile);
-      var nvcc = inFile.isNvcc();
       var asm = inFile.isAsm();
-      var exe = asm ? inFile.getAsmExe(mAsmExe) : nvcc ? BuildTool.getNvcc() : mExe;
+      var exe = asm ? inFile.getAsmExe(mAsmExe) : mExe;
       var nasm = asm && isNasm(exe);
       var armasm = asm && isArmasm(exe);
       var masm = asm && !nasm && !armasm;
@@ -672,7 +654,7 @@ class Compiler
                args.push( (new Path( inFile.mDir + inFile.mName)).toString() );
          }
 
-         var out = (nvcc||nasm||armasm) ? "-o " : mOutFlag;
+         var out = (nasm||armasm) ? "-o " : mOutFlag;
          if (out.substr(-1)==" ")
          {
             args.push(out.substr(0,out.length-1));
@@ -877,7 +859,7 @@ class Compiler
    {
       if (objInCache(inFile))
       {
-         //trace(inFile.mName + " " + inFile.getTags().split(",") + " " + getFlagStrings() + " " + getArgs(inFile));
+         //trace(inFile.mName + " " + inFile.getTags().split(",") + " " + getCompilerDefines(inFile.getTags(), true) + " " + getArgs(inFile));
          return getHashedName(inFile, getArgs(inFile));
       }
       else

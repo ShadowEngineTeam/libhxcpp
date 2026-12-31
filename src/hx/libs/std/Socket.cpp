@@ -1,4 +1,4 @@
-#if !defined(HX_WINRT) && !defined(EPPC)
+#if !defined(EPPC)
 #include <hxcpp.h>
 #include <chrono>
 #include <atomic>
@@ -2837,7 +2837,5 @@ int _hx_std_socket_recv_from( Dynamic o, Array<unsigned char> buf, int p, int l,
 }
 
 
-#else // !HX_WINRT
-// TODO: WinRT StreamSocket port
-#endif // HX_WINRT
+#endif
 

@@ -193,29 +193,6 @@ HXCPP_EXTERN_CLASS_ATTRIBUTES void SetTopOfStack(int *inTopOfStack,bool);
    { hxcpp_main(); }
   #endif
 
-#elif defined(HX_WINRT)
-
-#include <Roapi.h>
-
-#define HX_BEGIN_MAIN \
-[ Platform::MTAThread ] \
-int main(Platform::Array<Platform::String^>^) \
-{ \
-   HX_TOP_OF_STACK \
-   RoInitialize(RO_INIT_MULTITHREADED); \
-   ::hx::Boot(); \
-   try{ \
-      __boot_all();
-
-#define HX_END_MAIN \
-   } \
-   catch ( ::Dynamic e){ \
-      __hx_dump_stack(); \
-      return -1; \
-   } \
-   return 0; \
-}
-
 #elif defined(HX_WIN_MAIN)
 
 

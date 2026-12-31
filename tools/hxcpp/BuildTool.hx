@@ -75,8 +75,6 @@ class BuildTool
    var mMakefile:String;
    var mMagicLibs:Array<{name:String, replace:String}>;
    var mPragmaOnce:Map<String,Bool>;
-   var mNvccFlags:Array<String>;
-   var mNvccLinkFlags:Array<String>;
    var mDirtyList:Array<String>;
    var arm64:Bool;
    var armv7:Bool;
@@ -133,8 +131,6 @@ class BuildTool
       mIncludePath = inIncludePath;
       mPragmaOnce = new Map<String,Bool>();
       mMagicLibs = [];
-      mNvccFlags = [];
-      mNvccLinkFlags = [];
       mMakefile = "";
       mDirtyList = inDirtyList;
 
@@ -694,7 +690,6 @@ class BuildTool
          }
 
 
-         var nvcc = group.mNvcc;
          var first = true;
          var groupHeader = (!Log.quiet && !Log.verbose) ? function()
          {
@@ -707,15 +702,10 @@ class BuildTool
                   Log.lock();
                   Log.println("");
                   Log.info("\x1b[33;1mCompiling group: " + group.mId + " (" + to_be_compiled.length + " file" + (to_be_compiled.length==1 ? "" : "s") + ")\x1b[0m");
-                  var message = "\x1b[1m" + (nvcc ? getNvcc() : mCompiler.mExe) + "\x1b[0m";
-                  var flags = group.mCompilerFlags;
-                  if (!nvcc)
-                     flags = flags.concat(mCompiler.getFlagStrings());
-                  else
-                     flags = flags.concat( BuildTool.getNvccFlags() );
+                  var message = "\x1b[1m" + mCompiler.mExe + "\x1b[0m";
+                  var flags = group.mCompilerFlags.concat(mCompiler.getCompilerDefines(group.getTags(), true));
 
                   // Sorted for reading: defines first, then everything else, each alphabetically.
-                  flags = flags.copy();
                   flags.sort(function(a:String, b:String):Int
                   {
                      var aDefine = StringTools.startsWith(a, "-D");
@@ -825,15 +815,6 @@ class BuildTool
                   runtimeAgain = linker.mLastOutName;
             }
             Profile.pop();
-         }
-         else if (nvcc)
-         {
-            var objDir = mCompiler.mObjDir;
-            if (group.isCached())
-               objDir = CompileCache.compileCache;
-            var extraObj = linkNvccFiles(objDir, someCompiled, groupObjs, group.mId, mCompiler.mExt);
-            groupObjs.push(extraObj);
-            objs = objs.concat(groupObjs);
          }
          else
          {
@@ -982,53 +963,6 @@ class BuildTool
          Sys.setCwd(restoreDir);
    }
 
-   function linkNvccFiles(objDir:String, hasChanged:Bool, nvObjs:Array<String>, inGroupName:String, objExt:String)
-   {
-      // nvcc -arch=sm_30 -dlink test1.o test2.o -o link.o
-      // Sadly, nvcc has no 'fromFile' options, so we must do it from objDir
-      var objDirLen = objDir.length;
-      var last = objDir.substr(objDirLen-1);
-      if (last!="/" && last!="\\")
-         objDirLen++;
-      var outFile = "nvcc_" + inGroupName + mCompiler.mExt;
-      var fullFile = objDir + "/" + outFile;
-
-      if (hasChanged || !sys.FileSystem.exists(fullFile) )
-      {
-         var maxObjs = 25;
-         var shortObjs = nvObjs.map( function(f) return f.substr(objDirLen) );
-         if (shortObjs.length>maxObjs)
-         {
-            var partObjs = new Array<String>();
-            var p0 = 0;
-            var n =shortObjs.length;
-            var groupIdx = 0;
-            while(p0<n)
-            {
-               var subName = "nvcc_" + inGroupName + "_" + (groupIdx++) + mCompiler.mExt;
-               var remain = n-p0;
-               var use = remain<maxObjs ? remain : remain<maxObjs*2 ? (remain>>1) : maxObjs;
-               var files = shortObjs.slice(p0,p0+use);
-
-               var flags = getNvccLinkFlags().concat(files).concat(["-o",subName]);
-               var dbgFlags = getNvccLinkFlags().concat(["[.", "x"+subName.length,".]"]).concat(["-o",subName]);
-               Log.v("Linking nvcc in " + objDir + ":" + getNvcc() + dbgFlags.join(" ") );
-               ProcessManager.runCommand(objDir ,getNvcc(),  flags );
-               partObjs.push(subName);
-               p0 += use;
-            }
-            shortObjs = partObjs;
-         }
-
-         var flags = getNvccLinkFlags().concat(shortObjs).concat(["-o",outFile]);
-         var dbgFlags = getNvccLinkFlags().concat(["[.", "x"+shortObjs.length,".]"]).concat(["-o",outFile]);
-         Log.v("Linking nvcc in " + objDir + ":" + getNvcc() + dbgFlags.join(" ") );
-         ProcessManager.runCommand(objDir ,getNvcc(),  flags );
-      }
-      return fullFile;
-   }
-
-
    public function cleanTarget(inTarget:String,allObj:Bool)
    {
       // Sys.println("Build : " + inTarget );
@@ -1136,30 +1070,6 @@ class BuildTool
 
       return c;
    }
-
-   public function loadNvccXml()
-   {
-      var incName = findIncludeFile("nvcc-setup.xml");
-      if (incName=="")
-         incName = findIncludeFile('$HXCPP/toolchain/nvcc-setup.xml');
-      if (incName=="")
-        Log.error("Could not setup nvcc - missing nvcc-setup.xml");
-      else if (!mPragmaOnce.get(incName))
-      {
-         pushFile(incName, "Nvcc");
-         var make_contents = sys.io.File.getContent(incName);
-         mPragmaOnce.set(incName,true);
-         var xml = Xml.parse(make_contents);
-         parseXML(new XmlAccess(xml.firstElement()),"", false);
-         popFile();
-      }
-   }
-
-   public static function setupNvcc()
-   {
-      instance.loadNvccXml();
-   }
-
 
    // Why files that were compiled before are compiled again, most files
    //  first. That a source itself changed goes without saying
@@ -1340,13 +1250,6 @@ class BuildTool
                   if (el.has.name)
                      group.addCompilerFlag( substitute(el.att.name) );
                   group.addCompilerFlag( substitute(el.att.value) );
-               case "nvcc" :
-                  setupNvcc();
-                  group.mNvcc = true;
-                  // Set, not compared: the group kept the haxe tags, so it was
-                  //  given the host compiler's flags (libhxcpp #472)
-                  if (group.mTags=="haxe,static")
-                     group.mTags="nvcc";
                case "objprefix" :
                   group.mObjPrefix = substitute(el.att.value);
                case "compilervalue" :
@@ -1823,21 +1726,6 @@ class BuildTool
    public static function isMingw()
    {
       return instance.mDefines.get("toolchain")=="mingw";
-   }
-
-   public static function getNvcc()
-   {
-      return instance.mDefines.get("NVCC");
-   }
-
-   public static function getNvccLinkFlags() : Array<String>
-   {
-      return instance.mNvccLinkFlags;
-   }
-
-   public static function getNvccFlags() : Array<String>
-   {
-      return instance.mNvccFlags;
    }
 
    public static function copy(from:String, to:String)
@@ -2374,7 +2262,7 @@ class BuildTool
 
          if (defines.exists("mingw") || defines.exists("HXCPP_MINGW"))
             useMsvc = false;
-         else if ( defines.exists("winrt") || defines.exists("HXCPP_MSVC_VER"))
+         else if (defines.exists("HXCPP_MSVC_VER"))
             useMsvc = true;
          else
          {
@@ -2393,8 +2281,6 @@ class BuildTool
          if (useMsvc)
          {
             defines.set("toolchain","msvc");
-            if ( defines.exists("winrt") )
-               defines.set("BINDIR",arm64 ? "WinRTArm64" : m64 ? "WinRT64":"WinRT");
          }
          else
          {
@@ -2536,16 +2422,6 @@ class BuildTool
          getBestAppleSdkVersion(defines, "iPhoneOS", "IPHONE_VER");
       }
 
-      if (defines.exists("appletv") && !defines.exists("TVOS_VER"))
-      {
-         getBestAppleSdkVersion(defines, "AppleTVOS", "TVOS_VER");
-      }
-
-      if (defines.exists("applewatch") && !defines.exists("WATCHOS_VER"))
-      {
-         getBestAppleSdkVersion(defines, "WatchOS", "WATCHOS_VER");
-      }
-
       if (defines.exists("macos") && !defines.exists("MACOSX_VER"))
       {
          getBestAppleSdkVersion(defines, "MacOSX", "MACOSX_VER");
@@ -2679,16 +2555,6 @@ class BuildTool
                case "magiclib" :
                   mMagicLibs.push( {name: substitute(el.att.name),
                                     replace:substitute(el.att.replace) } );
-               case "nvccflag" :
-                  if (el.has.name)
-                     mNvccFlags.push( substitute(el.att.name) );
-                  mNvccFlags.push( substitute(el.att.value) );
-
-               case "nvcclinkflag" :
-                  if (el.has.name)
-                     mNvccLinkFlags.push( substitute(el.att.name) );
-                  mNvccLinkFlags.push( substitute(el.att.value) );
-
                case "pragma" :
                   if (el.has.once)
                      mPragmaOnce.set(mCurrentIncludeFile, parseBool(substitute(el.att.once)));

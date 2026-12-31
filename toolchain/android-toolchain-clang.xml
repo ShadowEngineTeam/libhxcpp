@@ -41,6 +41,8 @@
 
   <exe name="clang++" />
   <flag value="--target=${ABITRIPLE}${HXCPP_ANDROID_PLATFORM}" />
+  <!-- The NDK defaults to NEON on ARMv7. Only dispatched files may enable it. -->
+  <flag value="-mfpu=vfpv3-d16" if="HXCPP_ARMV7" />
   <cppflag value="-stdlib=libc++" unless="NDKV20+" />
 
   <!-- File Related -->

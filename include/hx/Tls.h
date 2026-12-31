@@ -9,9 +9,6 @@
 
 #ifdef HX_WINDOWS
 
-  #ifdef HX_WINRT
-    // Nothing
-  #else
 
    #if ! defined(__GNUC__) && !defined(__BORLANDC__)
    #include <intrin.h>
@@ -91,7 +88,6 @@
       extern ::hx::TLSData<TYPE,true> NAME;
 
 
-  #endif
 #else // not HX_WINDOWS
 
 #include <pthread.h>
@@ -131,18 +127,7 @@ struct TLSData
 
 
 
-#ifdef HX_WINRT
-
-#define DECLARE_TLS_DATA(TYPE,NAME) \
-   __declspec(thread) TYPE * NAME = nullptr;
-#define DECLARE_FAST_TLS_DATA(TYPE,NAME) \
-   __declspec(thread) TYPE * NAME = nullptr;
-#define EXTERN_TLS_DATA(TYPE,NAME) \
-   __declspec(thread) extern TYPE * NAME;
-#define EXTERN_FAST_TLS_DATA(TYPE,NAME) \
-   __declspec(thread) extern TYPE * NAME;
-
-#elif defined(HX_LINUX) && defined(__GNUC__) && !defined(HXCPP_PTHREAD_FAST_TLS)
+#if defined(HX_LINUX) && defined(__GNUC__) && !defined(HXCPP_PTHREAD_FAST_TLS)
 
 // The fast slot (the GC's stack context, read on each allocation that leaves
 // the inline path) is a plain thread-local pointer: one load from the thread

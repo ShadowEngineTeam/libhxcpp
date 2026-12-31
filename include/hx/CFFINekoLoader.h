@@ -12,9 +12,6 @@ void *sNekoDllHandle = 0;
 
 void *LoadNekoFunc(const char *inName)
 {
-   #ifdef HX_WINRT
-   return 0;
-   #else
    static bool tried = false;
    if (tried && !sNekoDllHandle)
        return 0;
@@ -52,7 +49,6 @@ void *LoadNekoFunc(const char *inName)
 
    //printf(" %s = %p\n", inName, result );
    return result;
-   #endif // !HX_WINRT
 }
 
 

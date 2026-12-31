@@ -245,9 +245,7 @@ static const int READ_AHEAD = 4096;
 
 static bool isRegularFile(FILE *inFile)
 {
-   #if defined(HX_WINRT)
-   return false;
-   #elif defined(NEKO_WINDOWS)
+   #if defined(NEKO_WINDOWS)
    HANDLE h = (HANDLE)_get_osfhandle(_fileno(inFile));
    return h != INVALID_HANDLE_VALUE && GetFileType(h) == FILE_TYPE_DISK;
    #else

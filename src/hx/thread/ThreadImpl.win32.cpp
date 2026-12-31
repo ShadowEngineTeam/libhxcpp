@@ -14,10 +14,6 @@ namespace
 	typedef HRESULT (WINAPI *GetThreadDescriptionFn)(HANDLE, PWSTR *);
 	typedef HRESULT (WINAPI *SetThreadDescriptionFn)(HANDLE, PCWSTR);
 
-	#ifdef HX_WINRT
-	GetThreadDescriptionFn getThreadDescription() { return GetThreadDescription; }
-	SetThreadDescriptionFn setThreadDescription() { return SetThreadDescription; }
-	#else
 	template<typename F> F kernelFunction(const char *inName)
 	{
 		HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
@@ -35,7 +31,6 @@ namespace
 		static SetThreadDescriptionFn fn = kernelFunction<SetThreadDescriptionFn>("SetThreadDescription");
 		return fn;
 	}
-	#endif
 }
 
 String hx::thread::ThreadImpl_obj::getName()

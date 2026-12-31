@@ -8,9 +8,6 @@
 #include "thread/Detach.hpp"
 
 
-#ifdef HX_WINRT
-   #define PROFILE_PRINT WINRT_LOG
-#else
 
    #if defined(ANDROID)
       #include <android/log.h>
@@ -27,7 +24,6 @@
         else {                                  \
             DBGLOG(__VA_ARGS__);                \
         }
-#endif
 
 
 
