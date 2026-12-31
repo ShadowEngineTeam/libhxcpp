@@ -7,6 +7,13 @@
 
 #define MBEDTLS_THREADING_C
 
+// SHA-256 and SHA-512 use the instructions of ARMv8 if the CPU has them. AES
+// already does that by default, on x86 as well.
+#if defined(__aarch64__)
+#define MBEDTLS_SHA256_USE_ARMV8_A_CRYPTO_IF_PRESENT
+#define MBEDTLS_SHA512_USE_A64_CRYPTO_IF_PRESENT
+#endif
+
 // The allocator, in ../memory_count.c: calloc and free, which also count
 // the memory a thread's mbedTLS calls hold, so hxcpp's SSL can report a TLS
 // context's to the collector. As macros, there is no
