@@ -4,8 +4,6 @@
 
   <set name="ZLIB_DIR" value="${HXCPP}/project/thirdparty/zlib-ng-2.3.90"/>
 
-  <set name="HXCPP_WASM_SCALAR" value="1" if="emscripten" unless="HXCPP_WASM_SIMD" />
-
   <!-- Only the files with the tag may use these, as they are chosen for the CPU at run time -->
   <compiler>
     <flag value="-mfpu=neon" tag="neon" if="HXCPP_ARMV7" unless="isMsvc" />
@@ -59,10 +57,10 @@
     <section if="emscripten">
 
       <compilerflag value="-DDISABLE_RUNTIME_CPU_DETECTION" />
-      <compilerflag value="-DX86_FEATURES" if="HXCPP_WASM_SIMD" />
-      <compilerflag value="-DX86_SSE2" if="HXCPP_WASM_SIMD" />
-      <compilerflag value="-DX86_SSE41" if="HXCPP_WASM_SIMD" />
-      <compilerflag value="-msse4.1" if="HXCPP_WASM_SIMD" />
+      <compilerflag value="-DX86_FEATURES" />
+      <compilerflag value="-DX86_SSE2" />
+      <compilerflag value="-DX86_SSE41" />
+      <compilerflag value="-msse4.1" />
 
     </section>
 
@@ -137,7 +135,7 @@
 
     </section>
 
-    <section unless="HXCPP_ARM64 || HXCPP_ARMV7 || HXCPP_WASM_SCALAR">
+    <section unless="HXCPP_ARM64 || HXCPP_ARMV7">
 
       <file name="${ZLIB_DIR}/arch/x86/x86_features.c" filterout="HXCPP_LINK_NO_ZLIB" tags="sse2" unless="emscripten" />
       <file name="${ZLIB_DIR}/arch/x86/chunkset_sse2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="sse2" />
