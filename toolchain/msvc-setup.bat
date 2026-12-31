@@ -10,12 +10,16 @@ setlocal
 	@set
 	exit
 )
+@rem The x86-hosted compiler runs out of memory once enough files share a vc.pdb, so 64-bit Windows uses the x64-hosted one.
+@rem msvc_host_arch is x86 on ARM64 machines, where Windows 10 cannot run x64 programs
+@set "host=x86"
+@if exist "%SystemRoot%\SysWOW64" if /i not "%msvc_host_arch%"=="x86" set "host=amd64"
 @set "vswhere=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 @set InstallDir=
 @if exist "%vswhere%" for /f "usebackq tokens=*" %%i in (`"%vswhere%" -latest -prerelease -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do @set "InstallDir=%%i"
 @if exist "%vswhere%" (
 	@if exist "%InstallDir%\Common7\Tools\VsDevCmd.bat" (
-		@call "%InstallDir%\Common7\Tools\VsDevCmd.bat" -arch=x86 -app_platform=Desktop -no_logo
+		@call "%InstallDir%\Common7\Tools\VsDevCmd.bat" -host_arch=%host% -arch=x86 -app_platform=Desktop -no_logo
 		@echo HXCPP_VARS
 		@set
 		exit
@@ -24,11 +28,11 @@ setlocal
 	)
 )
 @if exist "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" (
-	@call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x86 -app_platform=Desktop -no_logo
+	@call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -host_arch=%host% -arch=x86 -app_platform=Desktop -no_logo
 	@echo HXCPP_VARS
 	@set
 ) else if exist "C:\Program Files (x86)\Microsoft Visual Studio\2017\Community\Common7\Tools\VsDevCmd.bat" (
-	@call "C:\Program Files (x86)\Microsoft Visual Studio\2017\Community\Common7\Tools\VsDevCmd.bat" -arch=x86 -app_platform=Desktop -no_logo
+	@call "C:\Program Files (x86)\Microsoft Visual Studio\2017\Community\Common7\Tools\VsDevCmd.bat" -host_arch=%host% -arch=x86 -app_platform=Desktop -no_logo
 	@echo HXCPP_VARS
 	@set
 ) else if exist "%VS140COMNTOOLS%\vsvars32.bat" (
