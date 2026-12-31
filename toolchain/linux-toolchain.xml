@@ -48,6 +48,9 @@
   <flag value="-DHXCPP_BIG_ENDIAN" if="HXCPP_BIG_ENDIAN"/>
   <include name="toolchain/common-defines.xml" />
   <flag value="-m32" unless="noM32"/>
+  <!-- 64-bit and MSVC builds have SSE2 too. Without it float maths uses the x87, which is slower and rounds differently -->
+  <flag value="-msse2" unless="noM32"/>
+  <flag value="-mfpmath=sse" unless="noM32"/>
   <flag value="-m64" if="HXCPP_M64" unless="noM64" />
   <flag value="-I${HXCPP}/include"/>
   <objdir value="obj/linux${OBJEXT}/"/>
