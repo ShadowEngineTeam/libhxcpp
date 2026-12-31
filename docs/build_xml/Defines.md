@@ -45,6 +45,7 @@ Defines affecting how the code is compiled.  These can be on the command line wh
 | *HXCPP_CATCH_SEGV*      | Turn a segmentation fault into a Haxe exception (a signal handler, or an SEH translator with MSVC), set up on each thread |
 | *HXCPP_SIGNAL_THROW*    | Convert memory errors to Haxe exceptions without extra code |
 | *HXCPP_STRICT_CASTS*    | Throw on a failed cast instead of producing null |
+| *HXCPP_WASM_SIMD*       | Compile WebAssembly with SIMD, which a browser has to support to load it. Adds "-simd" to the names of static libraries |
 | *HXCPP_PCRE_JIT*        | Use PCRE2's JIT for EReg, 3-5x faster. A match that runs out of JIT stack is retried on the interpreter. Ignored on iOS and Emscripten |
 | *HXCPP_SSL_NO_TICKETS*  | Build TLS servers without RFC 5077 session tickets |
 | *hxcpp_mbedtls_provider* | Set by a library that bundles mbedTLS, to its provider file: static builds then build sys.ssl on that copy instead of libhxcpp's own (docs/MbedTLSProvider.md) |

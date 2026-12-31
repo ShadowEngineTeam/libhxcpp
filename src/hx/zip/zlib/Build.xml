@@ -4,6 +4,8 @@
 
   <set name="ZLIB_DIR" value="${HXCPP}/project/thirdparty/zlib-ng-2.3.90"/>
 
+  <set name="HXCPP_WASM_SCALAR" value="1" if="emscripten" unless="HXCPP_WASM_SIMD" />
+
   <!-- Only the files with the tag may use these, as they are chosen for the CPU at run time -->
   <compiler>
     <flag value="-mfpu=neon" tag="neon" if="HXCPP_ARMV7" unless="isMsvc" />
@@ -57,6 +59,10 @@
     <section if="emscripten">
 
       <compilerflag value="-DDISABLE_RUNTIME_CPU_DETECTION" />
+      <compilerflag value="-DX86_FEATURES" if="HXCPP_WASM_SIMD" />
+      <compilerflag value="-DX86_SSE2" if="HXCPP_WASM_SIMD" />
+      <compilerflag value="-DX86_SSE41" if="HXCPP_WASM_SIMD" />
+      <compilerflag value="-msse4.1" if="HXCPP_WASM_SIMD" />
 
     </section>
 
@@ -131,22 +137,22 @@
 
     </section>
 
-    <section unless="HXCPP_ARM64 || HXCPP_ARMV7 || emscripten">
+    <section unless="HXCPP_ARM64 || HXCPP_ARMV7 || HXCPP_WASM_SCALAR">
 
-      <file name="${ZLIB_DIR}/arch/x86/x86_features.c" filterout="HXCPP_LINK_NO_ZLIB" tags="sse2" />
+      <file name="${ZLIB_DIR}/arch/x86/x86_features.c" filterout="HXCPP_LINK_NO_ZLIB" tags="sse2" unless="emscripten" />
       <file name="${ZLIB_DIR}/arch/x86/chunkset_sse2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="sse2" />
       <file name="${ZLIB_DIR}/arch/x86/compare256_sse2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="sse2" />
       <file name="${ZLIB_DIR}/arch/x86/crc32_chorba_sse2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="sse2" />
       <file name="${ZLIB_DIR}/arch/x86/slide_hash_sse2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="sse2" />
-      <file name="${ZLIB_DIR}/arch/x86/adler32_ssse3.c" filterout="HXCPP_LINK_NO_ZLIB" tags="ssse3" />
-      <file name="${ZLIB_DIR}/arch/x86/chunkset_ssse3.c" filterout="HXCPP_LINK_NO_ZLIB" tags="ssse3" />
+      <file name="${ZLIB_DIR}/arch/x86/adler32_ssse3.c" filterout="HXCPP_LINK_NO_ZLIB" tags="ssse3" unless="emscripten" />
+      <file name="${ZLIB_DIR}/arch/x86/chunkset_ssse3.c" filterout="HXCPP_LINK_NO_ZLIB" tags="ssse3" unless="emscripten" />
       <file name="${ZLIB_DIR}/arch/x86/crc32_chorba_sse41.c" filterout="HXCPP_LINK_NO_ZLIB" tags="sse41" />
-      <file name="${ZLIB_DIR}/arch/x86/adler32_sse42.c" filterout="HXCPP_LINK_NO_ZLIB" tags="sse42" />
-      <file name="${ZLIB_DIR}/arch/x86/crc32_pclmulqdq.c" filterout="HXCPP_LINK_NO_ZLIB" tags="pclmul" />
-      <file name="${ZLIB_DIR}/arch/x86/adler32_avx2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="avx2" />
-      <file name="${ZLIB_DIR}/arch/x86/chunkset_avx2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="avx2" />
-      <file name="${ZLIB_DIR}/arch/x86/compare256_avx2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="avx2" />
-      <file name="${ZLIB_DIR}/arch/x86/slide_hash_avx2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="avx2" />
+      <file name="${ZLIB_DIR}/arch/x86/adler32_sse42.c" filterout="HXCPP_LINK_NO_ZLIB" tags="sse42" unless="emscripten" />
+      <file name="${ZLIB_DIR}/arch/x86/crc32_pclmulqdq.c" filterout="HXCPP_LINK_NO_ZLIB" tags="pclmul" unless="emscripten" />
+      <file name="${ZLIB_DIR}/arch/x86/adler32_avx2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="avx2" unless="emscripten" />
+      <file name="${ZLIB_DIR}/arch/x86/chunkset_avx2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="avx2" unless="emscripten" />
+      <file name="${ZLIB_DIR}/arch/x86/compare256_avx2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="avx2" unless="emscripten" />
+      <file name="${ZLIB_DIR}/arch/x86/slide_hash_avx2.c" filterout="HXCPP_LINK_NO_ZLIB" tags="avx2" unless="emscripten" />
 
     </section>
 
