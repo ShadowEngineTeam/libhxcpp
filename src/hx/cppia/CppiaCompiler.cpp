@@ -6,7 +6,9 @@
 
 #include "sljit_src/sljitLir.c"
 
-#if defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__))
+#ifdef IPHONE
+   #include "CppiaIosMemory.h"
+#elif defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__))
    #include <pthread.h>
    #define HX_JIT_WRITE_PROTECT
 #endif
@@ -17,9 +19,8 @@ namespace hx
 
 // On Apple Silicon, MAP_JIT memory is either writable or executable for the
 // current thread, never both: generating or freeing code makes it writable for
-// that long, and executable again before anything runs it. sljit's allocator
-// switches it itself on macOS, but not on iOS, and its alloc_chunk
-// leaves the thread on writable.
+// that long, and executable again before anything runs it. sljit's alloc_chunk
+// leaves the thread on writable. iOS maps the memory twice instead.
 struct JitWritable
 {
    JitWritable() { set(true); }
@@ -27,7 +28,7 @@ struct JitWritable
    static void set(bool inWritable)
    {
       #ifdef HX_JIT_WRITE_PROTECT
-      if (__builtin_available(macOS 11.0, iOS 14.0, *))
+      if (__builtin_available(macOS 11.0, *))
          pthread_jit_write_protect_np(inWritable ? 0 : 1);
       #endif
    }
@@ -35,6 +36,9 @@ struct JitWritable
 
 bool CppiaCompiler::canRun()
 {
+   #ifdef IPHONE
+   return canRunOnIos();
+   #else
    static int sCanRun = -1;
    if (sCanRun<0)
    {
@@ -59,6 +63,7 @@ bool CppiaCompiler::canRun()
       #endif
    }
    return sCanRun==1;
+   #endif
 }
 
 // On stderr where there is one, since stdout is the program's own output

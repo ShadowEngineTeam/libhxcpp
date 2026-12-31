@@ -22,6 +22,18 @@
 
 #define SLJIT_UTIL_STACK 0
 
+#ifdef IPHONE
+  // CppiaIosMemory.h has the allocator, whose code is written and run at different addresses
+  #define SLJIT_EXECUTABLE_ALLOCATOR 0
+  #define SLJIT_PROT_EXECUTABLE_ALLOCATOR 1
+  extern "C" void *sljit_malloc_exec(size_t size);
+  extern "C" void sljit_free_exec(void *ptr);
+  extern "C" ptrdiff_t sljit_exec_offset(void *code);
+  #define SLJIT_MALLOC_EXEC(size, exec_allocator_data) sljit_malloc_exec(size)
+  #define SLJIT_FREE_EXEC(ptr, exec_allocator_data) sljit_free_exec(ptr)
+  #define SLJIT_EXEC_OFFSET(code) ((code) ? sljit_exec_offset(code) : 0)
+#endif
+
 #include "sljit_src/sljitLir.h"
 #include <vector>
 #include <exception>

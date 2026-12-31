@@ -153,6 +153,7 @@
   <depend name="${HXCPP}/src/hx/cppia/CppiaStream.h" />
   <depend name="${HXCPP}/src/hx/cppia/CppiaOps.inc" />
   <depend name="${HXCPP}/src/hx/cppia/CppiaCompiler.h"  if="CPPIA_JIT" />
+  <depend name="${HXCPP}/src/hx/cppia/CppiaIosMemory.h" if="CPPIA_JIT" />
   <!-- included by CppiaCompiler.cpp -->
   <depend name="${HXCPP}/src/hx/cppia/sljit_src/sljitConfig.h" if="CPPIA_JIT" />
   <depend name="${HXCPP}/src/hx/cppia/sljit_src/sljitConfigCPU.h" if="CPPIA_JIT" />
