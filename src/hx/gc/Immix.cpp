@@ -4808,7 +4808,7 @@ public:
          std::atomic_thread_fence(std::memory_order_release);
          mFreeBlocks.mSize = mFreeBlocks.mSize + 1;
       }
-      std::stable_sort(&mAllBlocks[0], &mAllBlocks[0] + mAllBlocks.size(), SortByBlockPtr );
+      std::sort(&mAllBlocks[0], &mAllBlocks[0] + mAllBlocks.size(), SortByBlockPtr );
       mAllBlocksCount = mAllBlocks.size();
       for(int i=0;i<BLOCK_OFSIZE_COUNT;i++)
          mNextFreeBlockOfSize[i] = newSize;
@@ -6942,7 +6942,12 @@ public:
             for(int i=firstNew;i<mLargeList.size();i++)
                mLargeIndex.push_back( reinterpret_cast<uintptr_t>(mLargeList[i] + 2) );
          std::sort(mLargeIndex.begin()+had, mLargeIndex.end());
-         std::inplace_merge(mLargeIndex.begin(), mLargeIndex.begin()+had, mLargeIndex.end());
+         if (had>0 && had<mLargeIndex.size())
+         {
+            std::vector<size_t> merged(mLargeIndex.size());
+            std::merge(mLargeIndex.begin(), mLargeIndex.begin()+had, mLargeIndex.begin()+had, mLargeIndex.end(), merged.begin());
+            mLargeIndex.swap(merged);
+         }
       }
       mLargeOld = mLargeList.size();
       mLargeOldMin = mLargeMin = largeMin;
@@ -7055,7 +7060,7 @@ public:
                #endif
             }
 
-            std::stable_sort(&mAllBlocks[0], &mAllBlocks[0] + mAllBlocks.size(), SortByBlockPtr );
+            std::sort(&mAllBlocks[0], &mAllBlocks[0] + mAllBlocks.size(), SortByBlockPtr );
 
             #ifdef HXCPP_GC_VERIFY
             VerifyBlockOrder();

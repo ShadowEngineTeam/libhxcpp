@@ -261,7 +261,7 @@ template<typename T> struct ScriptPlain { typedef typename std::remove_cv<typena
 template<int K, typename A0, typename... A> struct ScriptArgAt
 {
    typedef typename ScriptArgAt<K-1, A...>::type type;
-   enum { offset = ScriptSlot<typename ScriptPlain<A0>::type>::size + ScriptArgAt<K-1, A...>::offset };
+   enum { offset = (int)ScriptSlot<typename ScriptPlain<A0>::type>::size + (int)ScriptArgAt<K-1, A...>::offset };
 };
 template<typename A0, typename... A> struct ScriptArgAt<0, A0, A...>
 {

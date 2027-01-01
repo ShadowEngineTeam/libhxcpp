@@ -128,7 +128,7 @@ template<typename A0, typename... A> struct ScriptCallAt<0, A0, A...>
 template<int I, typename A0, typename... A> struct ScriptCallAt<I, A0, A...>
 {
    typedef typename ScriptCallAt<I-1, A...>::Type Type;
-   enum { pos = ScriptCallArgOf<A0>::size + ScriptCallAt<I-1, A...>::pos };
+   enum { pos = (int)ScriptCallArgOf<A0>::size + (int)ScriptCallAt<I-1, A...>::pos };
 };
 
 template<typename... A> struct ScriptCallAll;

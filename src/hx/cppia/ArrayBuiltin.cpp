@@ -211,7 +211,7 @@ CppiaExpr *ArrayBuiltinBase::link(CppiaModule &inData)
 // The memory type of a 4-byte element. The JIT holds floats as doubles, so a
 // Float32 element is converted on the way in and out.
 template<typename ELEM>
-inline JitType elem4JitType() { return ExprTypeOf<ELEM>::value==etFloat ? jtFloat32 : jtAny; }
+inline JitType elem4JitType() { return (ExprType)ExprTypeOf<ELEM>::value==etFloat ? jtFloat32 : jtAny; }
 
 static ArrayBase * SLJIT_FUNC array_expand_size(ArrayBase *inArray, int inSize)
 {

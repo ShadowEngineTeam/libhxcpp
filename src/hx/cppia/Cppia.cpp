@@ -2051,7 +2051,7 @@ struct NewExpr : public CppiaDynamicExpr
                // sJitReturnReg = buffer
 
                // buffer[-1] = size | container: marking an instance marks its module
-               compiler->move( sJitReturnReg.star(etInt,-sizeof(int)), (int)( size | IMMIX_ALLOC_IS_CONTAINER) );
+               compiler->move( sJitReturnReg.star(etInt,-(int)sizeof(int)), (int)( size | IMMIX_ALLOC_IS_CONTAINER) );
 
                // Set class vtable
                compiler->move(sJitReturnReg.star(jtPointer), (void *) info->getHaxeBaseVTable() );
@@ -2878,7 +2878,7 @@ struct CallMemberVTable : public CppiaExpr
 
    void runVoid(CppiaCtx *ctx) HXCPP_OVERRIDE
    {
-      CALL_VTABLE_SETUP()
+      CALL_VTABLE_SETUP((void)0)
       ctx->runVoid(func);
    }
    int runInt(CppiaCtx *ctx) HXCPP_OVERRIDE
