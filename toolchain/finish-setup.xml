@@ -85,6 +85,12 @@
 <set name="HX_TARGET_SUFFIX" value="${LIBEXTRA}" />
 <set name="HX_TARGET_PREFIX" value="${LIBPREFIX}" />
 
+<!-- The NDK defaults to NEON on ARMv7. Only files chosen at run time may enable it, and the last -mfpu wins,
+     so this has to come before the flags of the build files. The toolchain's own flags come after them. -->
+<compiler if="android HXCPP_ARMV7">
+   <flag value="-mfpu=vfpv3-d16" />
+</compiler>
+
 <section if="isMsvc">
    <setup name="msvc"/>
 </section>
