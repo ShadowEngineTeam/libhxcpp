@@ -1555,13 +1555,13 @@ void Array_obj<ELEM_>::sort(SorterFunc inSorter)
          if (resultKind>=0)
          {
             std::unique_ptr<ELEM_[]> data(new ELEM_[n]);
-            ::memcpy(data.get(), mBase, n*sizeof(ELEM_));
+            ::memcpy((void *)data.get(), mBase, n*sizeof(ELEM_));
             std::unique_ptr<ELEM_[]> buffer(n>SORT_BOX_RUN ? new ELEM_[n/2] : nullptr);
             TypedSorter sorter(inSorter, resultKind==hx::typedCallInt);
             sortTypedValues(data.get(), 0, n, buffer.get(), sorter);
             if (length!=n)
                return;
-            ::memcpy(mBase, data.get(), n*sizeof(ELEM_));
+            ::memcpy((void *)mBase, data.get(), n*sizeof(ELEM_));
             return;
          }
       }
@@ -1569,7 +1569,7 @@ void Array_obj<ELEM_>::sort(SorterFunc inSorter)
 
       const int run = n<SORT_BOX_RUN ? n : SORT_BOX_RUN;
       std::unique_ptr<ELEM_[]> data(new ELEM_[n]);
-      ::memcpy(data.get(), mBase, n*sizeof(ELEM_));
+      ::memcpy((void *)data.get(), mBase, n*sizeof(ELEM_));
       std::unique_ptr<ELEM_[]> buffer(n>run ? new ELEM_[n/2] : nullptr);
       std::unique_ptr<int[]> index(new int[run]);
       Array<Dynamic> boxed(run, run);
@@ -1578,7 +1578,7 @@ void Array_obj<ELEM_>::sort(SorterFunc inSorter)
 
       if (length!=n)
          return;
-      ::memcpy(mBase, data.get(), n*sizeof(ELEM_));
+      ::memcpy((void *)mBase, data.get(), n*sizeof(ELEM_));
    }
    else
    {
